@@ -70,6 +70,11 @@
       "destination": "/index.html"
     }
   ],
+  "functions": {
+    "api/vscode.ts": {
+      "maxDuration": 60
+    }
+  },
   "framework": null,
   "buildCommand": "yarn build",
   "outputDirectory": "excalidraw-app/build",
