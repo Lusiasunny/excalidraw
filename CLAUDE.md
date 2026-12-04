@@ -51,3 +51,5 @@ yarn fix             # Auto-fix formatting and linting issues
 - `api/` 下的函数是 ES 模块，靠 `api/package.json` 里的 `"type": "module"` 让 Vercel 按 ESM 加载；删了它函数会直接崩（FUNCTION_INVOCATION_FAILED）。本机用 Node 直接跑 `.ts` 测不出这类问题，改了 `api/` 之后，推送后要用 `vercel curl` 在预览部署上再测一次。
 - 本机终端设了代理，`curl localhost` 要加 `--noproxy '*'`。
 - Excalidraw 的嵌入元素没激活时，内部不接收鼠标事件：要先点元素中央激活。写自动化测试时，「点空白处取消激活」的坐标要落在画布上，不能落在左侧属性面板上。
+- VS Code 元素的标题栏设了 `pointer-events: none`，没激活时按住它就是在拖元素；标题栏上的按钮、口令框单独设了 `pointer-events: auto`，不激活也能点。激活后外层容器会接收鼠标事件，标题栏就拖不动了（要先点白板空白处退出）。
+- VS Code 的界面布局（面板、终端、打开的标签）存在浏览器里、按网址分开保存，而预览链接每次子域名都不同，所以每次都会回到初始状态。想改「打开时的样子」，只能写在机器上：用户设置 `~/.local/share/code-server/User/settings.json`（只补缺少的项，不覆盖用户改过的），以及 `~/.vscode/tasks.json` 里 `runOn: folderOpen` 的自动任务（打开就开终端）。见 `api/vscode.ts` 的 `APPLY_DEFAULTS`。

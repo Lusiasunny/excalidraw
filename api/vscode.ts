@@ -121,7 +121,68 @@ const ensureStarted = async (deadline: number) => {
 const CS_DIR = `$HOME/.local/lib/code-server-${CS_VERSION}-linux-amd64`;
 const HEALTH = `curl -fs -o /dev/null --max-time 2 http://127.0.0.1:${CS_PORT}/healthz`;
 
-// 安装（已装跳过）+ 检查是否在运行。安装过程加文件锁：连点几次也只装一次。
+/**
+ * VS Code 默认设置，写在机器上的用户设置里。
+ * VS Code 的界面布局存在浏览器里、按网址分开保存，而预览链接每次都是新网址，
+ * 所以面板、终端每次都会回到初始状态；默认值只能写在机器上才每次都生效。
+ */
+const VSCODE_DEFAULT_SETTINGS = {
+  "workbench.startupEditor": "none", // 不显示 Welcome 页
+  "workbench.secondarySideBar.defaultVisibility": "hidden",
+  "chat.disableAIFeatures": true, // 不显示 Copilot 聊天栏
+  "workbench.colorTheme": "Default Dark Modern",
+  "task.allowAutomaticTasks": "on", // 允许下面的「打开就开终端」任务
+  "files.exclude": { "**/.*": true }, // 资源管理器里隐藏 .cache、.config 等
+};
+
+/** 打开文件夹（主目录）时自动开一个终端，新手不用找「新建终端」 */
+const AUTO_TERMINAL_TASKS = {
+  version: "2.0.0",
+  tasks: [
+    {
+      label: "Terminal",
+      type: "process",
+      command: "bash",
+      args: ["-l"],
+      problemMatcher: [],
+      presentation: {
+        reveal: "always",
+        focus: true,
+        panel: "dedicated",
+        showReuseMessage: false,
+        echo: false,
+        close: true,
+      },
+      runOptions: { runOn: "folderOpen" },
+    },
+  ],
+};
+
+// 只补缺少的设置项，不覆盖用户改过的值；文件有注释等解析不了就不动。失败不影响打开 VS Code。
+const APPLY_DEFAULTS = `
+python3 - <<'PY' || true
+import json, os
+p = os.path.expanduser("~/.local/share/code-server/User/settings.json")
+defaults = json.loads(r'''${JSON.stringify(VSCODE_DEFAULT_SETTINGS)}''')
+try:
+    cur = json.load(open(p)) if os.path.exists(p) and os.path.getsize(p) else {}
+except Exception:
+    cur = None
+if isinstance(cur, dict) and any(k not in cur for k in defaults):
+    for k, v in defaults.items():
+        cur.setdefault(k, v)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        json.dump(cur, f, indent=2, ensure_ascii=False)
+t = os.path.expanduser("~/.vscode/tasks.json")
+if not os.path.exists(t):
+    os.makedirs(os.path.dirname(t), exist_ok=True)
+    with open(t, "w") as f:
+        f.write(r'''${JSON.stringify(AUTO_TERMINAL_TASKS, null, 2)}''')
+PY
+`;
+
+// 安装（已装跳过）+ 默认设置 + 检查是否在运行。加文件锁：连点几次也只装一次。
 const ENSURE_INSTALLED = `
 exec 9>/tmp/vscode-install.lock
 flock -w 100 9 || { echo LOCK_TIMEOUT; exit 3; }
@@ -133,6 +194,7 @@ if [ ! -x "${CS_DIR}/bin/code-server" ]; then
   mv "$T/code-server-${CS_VERSION}-linux-amd64" "$HOME/.local/lib/" &&
   rm -rf "$T" || { echo INSTALL_FAILED; exit 2; }
 fi
+${APPLY_DEFAULTS}
 if ${HEALTH}; then echo RUNNING; else echo NOT_RUNNING; fi
 `;
 

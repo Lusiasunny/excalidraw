@@ -151,6 +151,7 @@ import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanne
 import { AppSidebar } from "./components/AppSidebar";
 import { VSCodeEmbed } from "./vscode/VSCodeEmbed";
 import {
+  consumeAccessKeyFromUrl,
   insertVSCodeElement,
   isVSCodeElement,
   validateEmbeddable as validateVSCodeEmbeddable,
@@ -382,7 +383,19 @@ const initializeScene = async (opts: {
 /** VS Code 元素用自己的组件显示（链接每次打开时向后端要）；其他嵌入照旧 */
 const renderVSCodeEmbeddable: Required<ExcalidrawProps>["renderEmbeddable"] = (
   element,
-) => (isVSCodeElement(element) ? <VSCodeEmbed /> : null);
+  appState,
+) =>
+  isVSCodeElement(element) ? (
+    <VSCodeEmbed
+      active={
+        appState.activeEmbeddable?.state === "active" &&
+        appState.activeEmbeddable.element.id === element.id
+      }
+    />
+  ) : null;
+
+// 带口令的链接 …/#key=口令：页面一加载就记住口令并从地址栏去掉
+consumeAccessKeyFromUrl();
 
 const ExcalidrawWrapper = () => {
   const excalidrawAPI = useExcalidrawAPI();

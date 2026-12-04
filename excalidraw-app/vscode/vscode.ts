@@ -23,9 +23,11 @@ export const validateEmbeddable = (link: string) =>
   link === VSCODE_PLACEHOLDER_LINK ? true : undefined;
 
 // ---------------------------------------------------------------------------
-// 访问口令（后端接口要求；浏览器记住，口令错误时清掉）
+// 访问口令（后端接口要求）：浏览器记住，口令错误时清掉。
+// 两种输入方式：VS Code 元素里的密码框；或打开带口令的链接 …/#key=口令。
 
 const ACCESS_KEY_STORAGE_KEY = "excalidraw-vscode-access-key";
+const accessKeyListeners = new Set<() => void>();
 
 export const getAccessKey = () => {
   try {
@@ -35,18 +37,21 @@ export const getAccessKey = () => {
   }
 };
 
-/** 弹窗让用户输入口令；取消或留空返回 null */
-export const askAccessKey = () => {
-  const value = window.prompt("请输入 VS Code 访问口令")?.trim();
-  if (!value) {
-    return null;
-  }
+/** 记住口令，并通知其他正在等口令的 VS Code 元素 */
+export const setAccessKey = (value: string) => {
   try {
     localStorage.setItem(ACCESS_KEY_STORAGE_KEY, value);
   } catch {
     // 存不了也能用这一次
   }
-  return value;
+  accessKeyListeners.forEach((listener) => listener());
+};
+
+export const onAccessKeyChange = (listener: () => void) => {
+  accessKeyListeners.add(listener);
+  return () => {
+    accessKeyListeners.delete(listener);
+  };
 };
 
 const clearAccessKey = () => {
@@ -57,14 +62,38 @@ const clearAccessKey = () => {
   }
 };
 
+/**
+ * 带口令的链接：…/#key=口令。读到就记住，并立刻从地址栏去掉。
+ * # 后面的部分不会发给服务器，也不会出现在 Vercel 日志里。
+ */
+export const consumeAccessKeyFromUrl = () => {
+  const match = window.location.hash.match(/^#key=([^&#]+)$/);
+  if (!match) {
+    return;
+  }
+  try {
+    setAccessKey(decodeURIComponent(match[1]));
+  } catch {
+    // 链接里的口令格式不对：忽略，元素里会提示输入
+  }
+  window.history.replaceState(
+    window.history.state,
+    "",
+    window.location.pathname + window.location.search,
+  );
+};
+
 // ---------------------------------------------------------------------------
 // 调后端 POST /api/vscode
 
 export class VSCodeApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** 401 时区分：false = 还没输入口令，true = 输了但不对 */
+  hadKey: boolean;
+  constructor(status: number, message: string, hadKey = true) {
     super(message);
     this.status = status;
+    this.hadKey = hadKey;
   }
 }
 
@@ -77,7 +106,7 @@ let inflight: Promise<Preview> | null = null;
 const requestPreview = async (): Promise<Preview> => {
   const accessKey = getAccessKey();
   if (!accessKey) {
-    throw new VSCodeApiError(401, "还没有输入访问口令");
+    throw new VSCodeApiError(401, "还没有输入访问口令", false);
   }
   let res: Response;
   try {
@@ -132,25 +161,27 @@ export const fetchPreview = ({ force = false } = {}): Promise<Preview> => {
 // 工具栏「VS Code」：在当前视野中央插入一个 VS Code 元素
 
 export const insertVSCodeElement = (api: ExcalidrawImperativeAPI) => {
-  if (!getAccessKey() && !askAccessKey()) {
-    api.setToast({
-      message: "需要访问口令才能打开 VS Code",
-      closable: true,
-      duration: 4000,
-    });
-    return;
-  }
-
   const { scrollX, scrollY, zoom, width, height } = api.getAppState();
   const viewportWidth = width / zoom.value;
   const viewportHeight = height / zoom.value;
   const elementWidth = Math.round(Math.min(960, viewportWidth * 0.8));
   const elementHeight = Math.round(Math.min(600, viewportHeight * 0.8));
 
+  // 视野中央；如果那里已经有 VS Code，就往右下错开，免得完全叠在一起
+  let x = -scrollX + viewportWidth / 2 - elementWidth / 2;
+  let y = -scrollY + viewportHeight / 2 - elementHeight / 2;
+  const existing = api.getSceneElements().filter(isVSCodeElement);
+  const isTaken = (px: number, py: number) =>
+    existing.some((el) => Math.abs(el.x - px) < 24 && Math.abs(el.y - py) < 24);
+  for (let i = 0; i < 20 && isTaken(x, y); i++) {
+    x += 40;
+    y += 40;
+  }
+
   const element = newEmbeddableElement({
     type: "embeddable",
-    x: -scrollX + viewportWidth / 2 - elementWidth / 2,
-    y: -scrollY + viewportHeight / 2 - elementHeight / 2,
+    x,
+    y,
     width: elementWidth,
     height: elementHeight,
     strokeColor: "transparent",
