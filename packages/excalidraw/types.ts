@@ -1110,6 +1110,11 @@ export interface ExcalidrawProps {
     element: NonDeleted<ExcalidrawEmbeddableElement>,
     appState: AppState,
   ) => JSX.Element | null;
+  /**
+   * When provided, a "VS Code" item is shown in the toolbar's extra tools
+   * dropdown. The host is responsible for inserting the element.
+   */
+  onInsertVSCode?: () => void;
   aiEnabled?: boolean;
   showDeprecatedFonts?: boolean;
   renderScrollbars?: boolean;

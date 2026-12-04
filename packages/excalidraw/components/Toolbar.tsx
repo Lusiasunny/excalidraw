@@ -14,6 +14,7 @@ import { PenModeButton } from "./PenModeButton";
 import Stack from "./Stack";
 import DropdownMenu from "./dropdownMenu/DropdownMenu";
 import {
+  codeIcon,
   drawShapeToolIcon,
   EmbedIcon,
   frameToolIcon,
@@ -151,6 +152,15 @@ const ExtraToolsDropdown = ({
         >
           {t("toolBar.embeddable")}
         </DropdownMenu.Item>
+        {app.props.onInsertVSCode && (
+          <DropdownMenu.Item
+            onSelect={() => app.props.onInsertVSCode?.()}
+            icon={codeIcon}
+            data-testid="toolbar-vscode"
+          >
+            VS Code
+          </DropdownMenu.Item>
+        )}
         <DropdownMenu.Item
           onSelect={() => app.setActiveTool({ type: "autoshape" })}
           icon={drawShapeToolIcon}

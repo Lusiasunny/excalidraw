@@ -149,6 +149,12 @@ import "./index.scss";
 
 import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanner";
 import { AppSidebar } from "./components/AppSidebar";
+import { VSCodeEmbed } from "./vscode/VSCodeEmbed";
+import {
+  insertVSCodeElement,
+  isVSCodeElement,
+  validateEmbeddable as validateVSCodeEmbeddable,
+} from "./vscode/vscode";
 
 import type { CollabAPI } from "./collab/Collab";
 
@@ -372,6 +378,11 @@ const initializeScene = async (opts: {
   }
   return { scene: null, isExternalScene: false };
 };
+
+/** VS Code 元素用自己的组件显示（链接每次打开时向后端要）；其他嵌入照旧 */
+const renderVSCodeEmbeddable: Required<ExcalidrawProps>["renderEmbeddable"] = (
+  element,
+) => (isVSCodeElement(element) ? <VSCodeEmbed /> : null);
 
 const ExcalidrawWrapper = () => {
   const excalidrawAPI = useExcalidrawAPI();
@@ -846,6 +857,12 @@ const ExcalidrawWrapper = () => {
     [setShareDialogState],
   );
 
+  const onInsertVSCode = useCallback(() => {
+    if (excalidrawAPI) {
+      insertVSCodeElement(excalidrawAPI);
+    }
+  }, [excalidrawAPI]);
+
   // ---------------------------------------------------------------------------
   // onExport — intercepts file save to wait for pending image loads
   // ---------------------------------------------------------------------------
@@ -1008,6 +1025,9 @@ const ExcalidrawWrapper = () => {
         autoFocus={true}
         theme={editorTheme}
         onThemeChange={setAppTheme}
+        onInsertVSCode={onInsertVSCode}
+        validateEmbeddable={validateVSCodeEmbeddable}
+        renderEmbeddable={renderVSCodeEmbeddable}
         renderTopRightUI={(isMobile) => {
           if (isMobile || !collabAPI || !isCollabAvailable) {
             return null;
