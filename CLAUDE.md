@@ -32,3 +32,21 @@ yarn fix             # Auto-fix formatting and linting issues
 - Internal packages use path aliases (see `vitest.config.mts`)
 - Build system uses esbuild for packages, Vite for the app
 - TypeScript throughout with strict configuration
+
+## 本 fork 的规则（AI Builder 第 1 课：白板里的云端 VS Code）
+
+功能代码：`api/vscode.ts`（后端）、`excalidraw-app/vscode/`（按钮逻辑和元素显示）、`packages/excalidraw` 里的 `onInsertVSCode` 属性。
+
+**密钥和链接**
+
+- `OPENLABS_TOKEN` 只在 `api/` 的后端函数里用：不进前端代码、不进 Git、不加 `VITE_` / `NEXT_PUBLIC_` 前缀，也不打印进日志。
+- 预览链接带临时口令（在子域名里），1 小时过期：不存进白板数据，不写日志，不打印到终端。VS Code 元素只存 `customData.type = "vscode"`，`link` 固定为占位地址 `https://vscode.sandbox.invalid/`；每次打开时向后端要新链接。
+- 后端给页面的 401 只表示「访问口令不对」（页面会据此清掉记住的口令）。OpenLabs 自己返回的 401/403 要转成 502，不能原样透传。
+
+**踩过的坑**
+
+- 工具改了配置文件，先看 `git diff` 再提交。例：`vercel link` 往 `.gitignore` 加了 `.env*`，会把仓库本来就跟踪的 `.env.development` 等文件一起忽略掉，应收窄为 `.env.local`。
+- 在沙箱里用 `pkill -f` / `pgrep -f` 时，命令文本本身不能含有要匹配的字符串，否则会把执行这条命令的 shell 也匹配上。写成 `pkill -f "[c]ode-server-4[.]146"`，路径用变量拼出来。
+- 仓库的 Prettier 是 2.6，不认识 TypeScript 的 `satisfies`，不要用。
+- 本机终端设了代理，`curl localhost` 要加 `--noproxy '*'`。
+- Excalidraw 的嵌入元素没激活时，内部不接收鼠标事件：要先点元素中央激活。写自动化测试时，「点空白处取消激活」的坐标要落在画布上，不能落在左侧属性面板上。
