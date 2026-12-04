@@ -133,7 +133,48 @@ const VSCODE_DEFAULT_SETTINGS = {
   "workbench.colorTheme": "Default Dark Modern",
   "task.allowAutomaticTasks": "on", // 允许下面的「打开就开终端」任务
   "files.exclude": { "**/.*": true }, // 资源管理器里隐藏 .cache、.config 等
+  // 编辑器右上角的 ▷ 运行按钮（Code Runner 扩展）
+  "code-runner.runInTerminal": true, // 在终端里运行，input() 也能输入
+  "code-runner.saveFileBeforeRun": true, // 点运行前自动保存
+  "code-runner.ignoreSelection": true, // 选中了几行也运行整个文件
+  "code-runner.fileDirectoryAsCwd": false, // 切换目录写在下面的命令里，终端里只出现一行
+  "code-runner.executorMap": { python: "cd $dir && python3 -u $fileName" },
+  "code-runner.enableAppInsights": false, // 不发使用统计
 };
+
+/** Code Runner：Open VSX 上的扩展，固定版本，装一次约 1 秒、2 MB */
+const CODE_RUNNER = "formulahendry.code-runner@0.12.2";
+const EXTENSIONS_DIR = "$HOME/.local/share/code-server/extensions";
+
+/**
+ * 「先白再黑」：VS Code 网页版启动时，浏览器里没记住主题（每次都是新网址）就先用浅色画界面，
+ * 约 3 秒后读到机器上的深色主题设置才换过来。往 code-server 的启动页里加一小段脚本，
+ * 把启动参数 initialColorTheme 设成深色。只改一次（有标记就跳过），原文件留 .orig 备份；
+ * 升级后页面结构变了、找不到插入位置就不改，最多回到原来的白屏，不会打不开。
+ */
+const DARK_START_SCRIPT = `try{var m=document.getElementById("vscode-workbench-web-configuration"),c=JSON.parse(m.getAttribute("data-settings"));if(!c.initialColorTheme){c.initialColorTheme={themeType:"dark"};m.setAttribute("data-settings",JSON.stringify(c))}}catch(e){}`;
+const PATCH_DARK_START = `
+python3 - "${CS_DIR}/lib/vscode/out/vs/code/browser/workbench/workbench.html" <<'PY' || true
+import os, shutil, sys
+p = sys.argv[1]
+marker = "<!-- excalidraw-vscode: dark start -->"
+anchor = '<meta id="vscode-workbench-web-configuration" data-settings="{{WORKBENCH_WEB_CONFIGURATION}}">'
+s = open(p).read()
+if marker not in s and anchor in s:
+    if not os.path.exists(p + ".orig"):
+        shutil.copy(p, p + ".orig")
+    script = '<script nonce="{{WORKBENCH_SCRIPT_NONCE}}">' + r'''${DARK_START_SCRIPT}''' + '</script>'
+    with open(p, "w") as f:
+        f.write(s.replace(anchor, anchor + "\\n\\t\\t" + marker + "\\n\\t\\t" + script, 1))
+PY
+`;
+
+// 没装就装；装不上（比如扩展市场连不上）不影响打开 VS Code，只是没有运行按钮
+const INSTALL_EXTENSIONS = `
+if ! ls -d "${EXTENSIONS_DIR}"/formulahendry.code-runner-* >/dev/null 2>&1; then
+  "${CS_DIR}/bin/code-server" --install-extension ${CODE_RUNNER} >/dev/null 2>&1 || echo EXTENSION_INSTALL_FAILED
+fi
+`;
 
 /** 打开文件夹（主目录）时自动开一个终端，新手不用找「新建终端」 */
 const AUTO_TERMINAL_TASKS = {
@@ -182,7 +223,7 @@ if not os.path.exists(t):
 PY
 `;
 
-// 安装（已装跳过）+ 默认设置 + 检查是否在运行。加文件锁：连点几次也只装一次。
+// 安装（已装跳过）+ 深色启动 + 运行按钮扩展 + 默认设置 + 检查是否在运行。加文件锁：连点几次也只装一次。
 const ENSURE_INSTALLED = `
 exec 9>/tmp/vscode-install.lock
 flock -w 100 9 || { echo LOCK_TIMEOUT; exit 3; }
@@ -194,6 +235,8 @@ if [ ! -x "${CS_DIR}/bin/code-server" ]; then
   mv "$T/code-server-${CS_VERSION}-linux-amd64" "$HOME/.local/lib/" &&
   rm -rf "$T" || { echo INSTALL_FAILED; exit 2; }
 fi
+${PATCH_DARK_START}
+${INSTALL_EXTENSIONS}
 ${APPLY_DEFAULTS}
 if ${HEALTH}; then echo RUNNING; else echo NOT_RUNNING; fi
 `;
