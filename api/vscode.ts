@@ -144,7 +144,9 @@ const VSCODE_DEFAULT_SETTINGS = {
 
 /** Code Runner：Open VSX 上的扩展，固定版本，装一次约 1 秒、2 MB */
 const CODE_RUNNER = "formulahendry.code-runner@0.12.2";
-const EXTENSIONS_DIR = "$HOME/.local/share/code-server/extensions";
+/** 装好后留的标记。不能用「扩展目录在不在」判断：VS Code 卸载扩展后目录还在，只记进 .obsolete */
+const CODE_RUNNER_MARK =
+  "$HOME/.local/share/code-server/.excalidraw-code-runner-installed";
 
 /**
  * 「先白再黑」：VS Code 网页版启动时，浏览器里没记住主题（每次都是新网址）就先用浅色画界面，
@@ -169,10 +171,12 @@ if marker not in s and anchor in s:
 PY
 `;
 
-// 没装就装；装不上（比如扩展市场连不上）不影响打开 VS Code，只是没有运行按钮
+// 只装一次：装好留标记，之后用户自己卸载了也不装回来（和设置一样，不覆盖用户的选择）。
+// 装不上（比如扩展市场连不上）不影响打开 VS Code，只是没有运行按钮，下次再试
 const INSTALL_EXTENSIONS = `
-if ! ls -d "${EXTENSIONS_DIR}"/formulahendry.code-runner-* >/dev/null 2>&1; then
-  "${CS_DIR}/bin/code-server" --install-extension ${CODE_RUNNER} >/dev/null 2>&1 || echo EXTENSION_INSTALL_FAILED
+if [ ! -f "${CODE_RUNNER_MARK}" ]; then
+  "${CS_DIR}/bin/code-server" --install-extension ${CODE_RUNNER} >/dev/null 2>&1 &&
+  touch "${CODE_RUNNER_MARK}" || echo EXTENSION_INSTALL_FAILED
 fi
 `;
 
