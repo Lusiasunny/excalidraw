@@ -55,3 +55,5 @@ yarn fix             # Auto-fix formatting and linting issues
 - VS Code 的界面布局（面板、终端、打开的标签）存在浏览器里、按网址分开保存，而预览链接每次子域名都不同，所以每次都会回到初始状态。想改「打开时的样子」，只能写在机器上：用户设置 `~/.local/share/code-server/User/settings.json`（只补缺少的项，不覆盖用户改过的），以及 `~/.vscode/tasks.json` 里 `runOn: folderOpen` 的自动任务（打开就开终端）。见 `api/vscode.ts` 的 `APPLY_DEFAULTS`。
 - 同一个原因，VS Code 每次都记不住上次的主题，会先用浅色画约 3 秒再换深色（「先白再黑」）。办法是改 code-server 安装目录里的启动页 `lib/vscode/out/vs/code/browser/workbench/workbench.html`，把启动参数 `initialColorTheme` 设成深色（`PATCH_DARK_START`）。这是改第三方安装文件：必须有标记防止重复改、留 `.orig` 备份、找不到插入位置就跳过；升级 code-server 版本后要重测有没有白屏（`scripts/exp_flash.mjs`）。给 iframe 设 `color-scheme: dark` 没用，反而白得更久。
 - 运行按钮是 Code Runner 扩展（固定版本，从 Open VSX 装）。装不上不能挡住打开 VS Code。自动化测试不要写 `hello.py`（那是用户自己的文件），用 `e2e_*.py` 并测完删掉。
+- 字太小：Excalidraw 按白板缩放比例 `scale(zoom)` 缩放嵌入元素，VS Code 在 Mac 浏览器里默认又偏小（编辑器、终端 12px，界面 13px）。所以元素里的内容整体放大 `VSCODE_UI_SCALE`（1.25）倍：先按 1/倍数 排版再 `scale` 回来，元素占地不变。量终端字号要看 `.xterm-rows`，`.xterm` 上的是继承来的界面字号。
+- 改新元素的默认尺寸或位置时，要确认选中元素时左侧属性面板（`.App-menu__left`，右边缘约 211px）不挡住元素；自动化测试里「点空白处」的坐标也要跟着核对，不能落在元素或它的缩放手柄上。

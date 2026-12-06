@@ -160,16 +160,35 @@ export const fetchPreview = ({ force = false } = {}): Promise<Preview> => {
 // ---------------------------------------------------------------------------
 // 工具栏「VS Code」：在当前视野中央插入一个 VS Code 元素
 
+// VS Code 元素里的内容（标题栏 + VS Code）整体放大的倍数。VS Code 在 Mac 浏览器里默认
+// 编辑器 12px、界面 13px，放进白板显得太小；放大 1.25 倍后是 15px / 16px（见 VSCodeEmbed）。
+export const VSCODE_UI_SCALE = 1.25;
+
+// 选中元素时左边会出现属性面板（约 210px 宽）。屏幕够宽时，新元素放在面板右边，
+// 免得面板挡住 VS Code 左侧的图标栏和标题。单位是屏幕 px。
+const PANEL_SPACE = 240;
+const RIGHT_MARGIN = 40;
+const MIN_AREA_WIDTH = 600;
+
 export const insertVSCodeElement = (api: ExcalidrawImperativeAPI) => {
   const { scrollX, scrollY, zoom, width, height } = api.getAppState();
-  const viewportWidth = width / zoom.value;
-  const viewportHeight = height / zoom.value;
-  const elementWidth = Math.round(Math.min(960, viewportWidth * 0.8));
-  const elementHeight = Math.round(Math.min(600, viewportHeight * 0.8));
+  const besidePanel = width - PANEL_SPACE - RIGHT_MARGIN >= MIN_AREA_WIDTH;
+  // 放元素的区域（屏幕 px）：够宽就避开左侧面板，否则用中间 80%
+  const areaLeft = besidePanel ? PANEL_SPACE : width * 0.1;
+  const areaWidth = besidePanel
+    ? width - PANEL_SPACE - RIGHT_MARGIN
+    : width * 0.8;
+  // 元素跟着放大，VS Code 里面能用的空间最多仍是 960×600
+  const elementWidth = Math.round(
+    Math.min(960 * VSCODE_UI_SCALE, areaWidth / zoom.value),
+  );
+  const elementHeight = Math.round(
+    Math.min(600 * VSCODE_UI_SCALE, (height * 0.8) / zoom.value),
+  );
 
-  // 视野中央；如果那里已经有 VS Code，就往右下错开，免得完全叠在一起
-  let x = -scrollX + viewportWidth / 2 - elementWidth / 2;
-  let y = -scrollY + viewportHeight / 2 - elementHeight / 2;
+  // 区域中央；如果那里已经有 VS Code，就往右下错开，免得完全叠在一起
+  let x = -scrollX + (areaLeft + areaWidth / 2) / zoom.value - elementWidth / 2;
+  let y = -scrollY + height / zoom.value / 2 - elementHeight / 2;
   const existing = api.getSceneElements().filter(isVSCodeElement);
   const isTaken = (px: number, py: number) =>
     existing.some((el) => Math.abs(el.x - px) < 24 && Math.abs(el.y - py) < 24);

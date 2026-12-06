@@ -13,6 +13,7 @@ import {
   getAccessKey,
   onAccessKeyChange,
   setAccessKey,
+  VSCODE_UI_SCALE,
   VSCodeApiError,
 } from "./vscode";
 
@@ -27,11 +28,16 @@ type ViewState =
 const clickable: CSSProperties = { pointerEvents: "auto" };
 
 const styles: Record<string, CSSProperties> = {
+  // 整体放大：先按 1/倍数 排版，再 scale 回元素大小。元素在白板上占的地方不变，
+  // 里面的字、图标、按钮（包括 iframe 里的 VS Code）都放大。鼠标坐标由浏览器换算。
+  frame: { width: "100%", height: "100%", overflow: "hidden" },
   root: {
     display: "flex",
     flexDirection: "column",
-    width: "100%",
-    height: "100%",
+    width: `${100 / VSCODE_UI_SCALE}%`,
+    height: `${100 / VSCODE_UI_SCALE}%`,
+    transform: `scale(${VSCODE_UI_SCALE})`,
+    transformOrigin: "0 0",
     background: "#1f1f1f",
     color: "#cccccc",
     fontFamily: "system-ui, sans-serif",
@@ -224,54 +230,56 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
   }, [connect]);
 
   return (
-    <div style={styles.root}>
-      <div style={styles.bar}>
-        <span style={styles.barTitle}>VS Code · 云端</span>
-        <span style={styles.barHint}>
-          {view.status === "ready" &&
-            (active ? "使用中 · 点白板空白处退出" : "点中间开始使用")}
-        </span>
-        {view.status !== "needKey" && (
-          <button
-            type="button"
-            style={styles.barButton}
-            disabled={view.status === "loading"}
-            title="机器停了或链接过期时点这里：重新开机、启动 VS Code、换新链接"
-            onClick={() => connect(true)}
-          >
-            ↻ 重新连接
-          </button>
-        )}
-      </div>
-      <div style={styles.body}>
-        {view.status === "ready" && (
-          <iframe
-            key={view.url}
-            src={view.url}
-            title="VS Code"
-            style={styles.iframe}
-            allow="clipboard-read; clipboard-write"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
-          />
-        )}
-        {view.status === "loading" && (
-          <LoadingMessage startedAt={view.startedAt} />
-        )}
-        {view.status === "needKey" && (
-          <AccessKeyForm wrongKey={view.wrongKey} />
-        )}
-        {view.status === "error" && (
-          <div style={styles.message}>
-            <div>{view.message}</div>
+    <div style={styles.frame}>
+      <div style={styles.root}>
+        <div style={styles.bar}>
+          <span style={styles.barTitle}>VS Code · 云端</span>
+          <span style={styles.barHint}>
+            {view.status === "ready" &&
+              (active ? "使用中 · 点白板空白处退出" : "点中间开始使用")}
+          </span>
+          {view.status !== "needKey" && (
             <button
               type="button"
-              style={styles.button}
+              style={styles.barButton}
+              disabled={view.status === "loading"}
+              title="机器停了或链接过期时点这里：重新开机、启动 VS Code、换新链接"
               onClick={() => connect(true)}
             >
-              重试
+              ↻ 重新连接
             </button>
-          </div>
-        )}
+          )}
+        </div>
+        <div style={styles.body}>
+          {view.status === "ready" && (
+            <iframe
+              key={view.url}
+              src={view.url}
+              title="VS Code"
+              style={styles.iframe}
+              allow="clipboard-read; clipboard-write"
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+            />
+          )}
+          {view.status === "loading" && (
+            <LoadingMessage startedAt={view.startedAt} />
+          )}
+          {view.status === "needKey" && (
+            <AccessKeyForm wrongKey={view.wrongKey} />
+          )}
+          {view.status === "error" && (
+            <div style={styles.message}>
+              <div>{view.message}</div>
+              <button
+                type="button"
+                style={styles.button}
+                onClick={() => connect(true)}
+              >
+                重试
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
