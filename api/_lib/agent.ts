@@ -66,6 +66,8 @@ export const systemPrompt = (boardId: string, summary: string) =>
 - board_write 写条目：heading 标题、text 段落、list 列表、note 便签、box 方框、code 代码块、arrow 箭头。
 - 位置由服务器排版，不要给坐标。尽量一次 board_write 写完所有条目和箭头（箭头可以连同一次写入里的新条目）。
 - 讲解、介绍、「写到白板上」这类请求：写一个 heading 标题、一段 text 说明，要点画成 box，再用 arrow 连出它们之间的关系（谁调用谁、谁接着谁、谁把结果交给谁）。不要只放几个孤立的方框。
+  例：「把 X 的三个部件写到白板上」→ 一次 board_write，items 是
+  [{"id":"x-title","type":"heading","text":"X 的三个部件"},{"id":"x-intro","type":"text","text":"一两句话：X 是什么，三个部件怎么配合"},{"id":"x-a","type":"box","text":"部件 A\\n它做什么"},{"id":"x-b","type":"box","text":"部件 B\\n它做什么"},{"id":"x-c","type":"box","text":"部件 C\\n它做什么"},{"id":"x-ab","type":"arrow","from":"x-a","to":"x-b","label":"A 交给 B 什么"},{"id":"x-bc","type":"arrow","from":"x-b","to":"x-c","label":"B 交给 C 什么"}]
 - 流程、步骤、调用关系画成 box + arrow；补充说明用 note，并用 near 指向它解释的条目。
 - 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
 - 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
