@@ -176,11 +176,39 @@ redis.call('HSET', KEYS[1], ARGV[1], n)
 return n
 `;
 
-const parseVersions = (raw: Record<string, string> | null) =>
+/**
+ * HGETALL 的结果转成对象。关了 automaticDeserialization 之后，@upstash/redis 原样返回
+ * Redis 的回复：[字段, 值, 字段, 值, …] 数组，不是对象（直接 Object.values 会把字段名当值）。
+ */
+export const hashToRecord = (raw: unknown): Record<string, string> => {
+  if (Array.isArray(raw)) {
+    const out: Record<string, string> = {};
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      out[String(raw[i])] = String(raw[i + 1]);
+    }
+    return out;
+  }
+  return raw && typeof raw === "object"
+    ? Object.fromEntries(
+        Object.entries(raw as Record<string, unknown>).map(([k, v]) => [
+          k,
+          typeof v === "string" ? v : JSON.stringify(v),
+        ]),
+      )
+    : {};
+};
+
+const parseVersions = (raw: Record<string, string>) =>
   latestFirst(
-    Object.values(raw ?? {}).flatMap((s) => {
+    Object.values(raw).flatMap((s) => {
       try {
-        return [JSON.parse(s) as FontVersion];
+        const v = JSON.parse(s);
+        return v &&
+          typeof v === "object" &&
+          typeof v.version === "string" &&
+          FONT_VERSION.test(v.version)
+          ? [v as FontVersion]
+          : [];
       } catch {
         return [];
       }
@@ -189,7 +217,7 @@ const parseVersions = (raw: Record<string, string> | null) =>
 
 export const redisFontStore: FontStore = {
   async list() {
-    const ids = (await redis().hgetall<Record<string, string>>(IDS)) ?? {};
+    const ids = hashToRecord(await redis().hgetall(IDS));
     const entries = await Promise.all(
       Object.keys(ids).map((f) => redisFontStore.get(f)),
     );
@@ -199,10 +227,14 @@ export const redisFontStore: FontStore = {
   async get(family) {
     const [id, versions] = await Promise.all([
       redis().hget<string>(IDS, family),
-      redis().hgetall<Record<string, string>>(versionsKey(family)),
+      redis().hgetall(versionsKey(family)),
     ]);
     return id
-      ? { family, id: Number(id), versions: parseVersions(versions) }
+      ? {
+          family,
+          id: Number(id),
+          versions: parseVersions(hashToRecord(versions)),
+        }
       : null;
   },
 
