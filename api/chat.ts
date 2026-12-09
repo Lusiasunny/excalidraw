@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     return fail(
       503,
       "model_not_configured",
-      "对话框的模型服务没配好（有 MODEL_BASE_URL 但没有 MODEL_API_KEY）",
+      "对话框的模型服务没配好（有 MODEL_BASE_URL 但没有 MODEL_API_KEY，或 MODEL_EXTRA_BODY 不是 JSON 对象）",
     );
   }
 
@@ -81,6 +81,7 @@ export async function POST(request: Request) {
           emit,
           url: model.url,
           token: model.token,
+          extra: model.extra,
           deadline,
           model: process.env.CHAT_MODEL || DEFAULT_MODEL,
         });

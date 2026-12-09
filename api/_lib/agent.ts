@@ -105,15 +105,44 @@ const gatewayError = (status: number, body: string) => {
 };
 
 /**
+ * MODEL_EXTRA_BODY：合并进每次请求的额外字段（JSON 对象），
+ * 例如智谱关掉思考 {"thinking":{"type":"disabled"}}。没配是 {}，不是 JSON 对象返回 null。
+ */
+export const extraBody = (
+  raw: string | undefined,
+): Record<string, unknown> | null => {
+  if (!raw?.trim()) {
+    return {};
+  }
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * 用哪个模型服务（都是 OpenAI 兼容的 /chat/completions）：
  * - 默认 Vercel AI Gateway：部署后用 OIDC 令牌，本地用 AI_GATEWAY_API_KEY；
  * - 配了 MODEL_BASE_URL（例如 https://open.bigmodel.cn/api/paas/v4）就改用它，密钥必须放 MODEL_API_KEY。
  *   只配了地址没配密钥返回 null（不开放），绝不把 Vercel 的 OIDC 令牌发给别家。
+ * - MODEL_EXTRA_BODY 写错（不是 JSON 对象）也返回 null。
  */
 export const modelConfig = (
   env: Record<string, string | undefined>,
   oidc: () => Promise<string>,
-): { url: string; token: () => Promise<string> } | null => {
+): {
+  url: string;
+  token: () => Promise<string>;
+  extra: Record<string, unknown>;
+} | null => {
+  const extra = extraBody(env.MODEL_EXTRA_BODY);
+  if (!extra) {
+    return null;
+  }
   const base = env.MODEL_BASE_URL?.trim();
   if (base) {
     const key = env.MODEL_API_KEY?.trim();
@@ -121,12 +150,14 @@ export const modelConfig = (
       ? {
           url: `${base.replace(/\/+$/, "")}/chat/completions`,
           token: async () => key,
+          extra,
         }
       : null;
   }
   return {
     url: GATEWAY_URL,
     token: async () => env.AI_GATEWAY_API_KEY || (await oidc()),
+    extra,
   };
 };
 
@@ -138,6 +169,8 @@ export interface RunDialogOptions {
   url?: string;
   /** 模型服务的认证（见 modelConfig） */
   token: () => Promise<string>;
+  /** 合并进请求的额外字段（见 extraBody）；模型名、消息、工具等核心字段不会被它覆盖 */
+  extra?: Record<string, unknown>;
   deadline: number;
   model?: string;
   store?: Store;
@@ -187,6 +220,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          ...opts.extra,
           model,
           messages: history,
           tools: modelTools,

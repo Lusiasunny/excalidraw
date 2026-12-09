@@ -30,6 +30,8 @@ interface ClientOptions {
   fetchImpl?: FetchLike;
   /** 单次请求超时（毫秒），默认 30 秒 */
   timeoutMs?: number;
+  /** 聊天模型：合并进请求的额外字段（例如智谱关掉思考），核心字段不会被它覆盖 */
+  extra?: Record<string, unknown>;
 }
 
 /** 把接口的错误变成一句能看懂的话（不带密钥、不带请求内容） */
@@ -142,6 +144,7 @@ export const chatClient = (
       opts,
       `${base}/chat/completions`,
       {
+        ...opts.extra,
         model: opts.model,
         messages,
         temperature: 0,

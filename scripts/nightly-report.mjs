@@ -274,26 +274,54 @@ const SYSTEM_PROMPT = `你是一个白板 MCP 服务的值班员，要写当天�
 写 2～3 段中文纯文本，不用 Markdown（不要 **、#、列表符号），总共不超过 250 字。
 第一段说总体用量和结果；有失败或被拦的调用时，第二段说主要原因；最后一句说云端机器的用量（如果有）。`;
 
+/**
+ * MODEL_EXTRA_BODY：合并进请求的额外字段（JSON 对象），例如智谱关掉思考 {"thinking":{"type":"disabled"}}。
+ * 没配是 {}，不是 JSON 对象返回 null。（和 api/_lib/agent.ts 的 extraBody 一样；
+ * 这个脚本在 Actions 里只取 scripts/ 目录，不能引用 api/。）
+ */
+export const extraBody = (raw) => {
+  if (!raw?.trim()) {
+    return {};
+  }
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 /** 用哪个模型服务：默认 AI Gateway；配了 MODEL_BASE_URL 就用它，密钥只认 MODEL_API_KEY */
 export const modelEndpoint = (env) => {
   const base = (env.MODEL_BASE_URL || "").trim();
+  const extra = extraBody(env.MODEL_EXTRA_BODY);
   return base
     ? {
         url: `${base.replace(/\/+$/, "")}/chat/completions`,
         key: (env.MODEL_API_KEY || "").trim(),
         keyName: "MODEL_API_KEY",
+        extra,
       }
     : {
         url: GATEWAY_URL,
         key: env.AI_GATEWAY_API_KEY || "",
         keyName: "AI_GATEWAY_API_KEY",
+        extra,
       };
 };
 
 /** 让模型把数字写成几段话；任何问题都抛出，由调用方改用 plainSummary */
 export const modelSummary = async (
   facts,
-  { url = GATEWAY_URL, key, model = DEFAULT_MODEL, fetchImpl = fetch },
+  {
+    url = GATEWAY_URL,
+    key,
+    model = DEFAULT_MODEL,
+    extra = {},
+    fetchImpl = fetch,
+  },
 ) => {
   const res = await fetchImpl(url, {
     method: "POST",
@@ -302,6 +330,7 @@ export const modelSummary = async (
       Authorization: `Bearer ${key}`,
     },
     body: JSON.stringify({
+      ...extra,
       model,
       temperature: 0.2,
       max_tokens: 800,
@@ -320,9 +349,7 @@ export const modelSummary = async (
     } catch {
       // 不是 JSON 就只报状态码
     }
-    throw new Error(
-      `AI Gateway 返回 ${res.status}${type ? `（${type}）` : ""}`,
-    );
+    throw new Error(`模型服务返回 ${res.status}${type ? `（${type}）` : ""}`);
   }
   const body = await res.json();
   const text = plainText(body?.choices?.[0]?.message?.content ?? "");
@@ -461,12 +488,16 @@ export const run = async ({ env = process.env, fetchImpl = fetch } = {}) => {
     if (!endpoint.key) {
       summarySource = `程序生成（没有配置 ${endpoint.keyName}）`;
       warnings.push(`没有配置 ${endpoint.keyName}，摘要改用程序生成`);
+    } else if (!endpoint.extra) {
+      summarySource = "程序生成（MODEL_EXTRA_BODY 不是 JSON 对象）";
+      warnings.push("MODEL_EXTRA_BODY 不是 JSON 对象，摘要改用程序生成");
     } else {
       try {
         const r = await modelSummary(facts, {
           url: endpoint.url,
           key: endpoint.key,
           model,
+          extra: endpoint.extra,
           fetchImpl,
         });
         summary = r.text;

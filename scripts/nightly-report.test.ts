@@ -232,7 +232,7 @@ describe("nightly report", () => {
     dirs.push(t.dir);
     const { file, warnings } = await t.run();
     expect(warnings[0]).toContain(
-      "AI Gateway 返回 403（customer_verification_required）",
+      "模型服务返回 403（customer_verification_required）",
     );
     const md = await readFile(file, "utf8");
     expect(md).toContain(
@@ -274,6 +274,7 @@ describe("nightly report", () => {
       url: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
       key: "k",
       keyName: "MODEL_API_KEY",
+      extra: {},
     });
     // 只配了地址：不会把 AI Gateway 的密钥发给别家
     expect(
@@ -282,6 +283,40 @@ describe("nightly report", () => {
         AI_GATEWAY_API_KEY: "gw",
       }).key,
     ).toBe("");
+  });
+
+  it("merges MODEL_EXTRA_BODY into the request without touching the core fields", async () => {
+    const t = await setup({
+      runs: RUNS,
+      env: {
+        MODEL_EXTRA_BODY:
+          '{"thinking":{"type":"disabled"},"model":"other","max_tokens":1}',
+      },
+      model: {
+        body: {
+          model: "m",
+          choices: [{ message: { content: "过去 24 小时共 6 次调用。" } }],
+        },
+      },
+    });
+    dirs.push(t.dir);
+    const { warnings } = await t.run();
+    expect(warnings).toEqual([]);
+    expect(t.modelCalls[0]).toMatchObject({
+      thinking: { type: "disabled" },
+      model: "anthropic/claude-haiku-5.5",
+      max_tokens: 800,
+    });
+  });
+
+  it("does not call the model when MODEL_EXTRA_BODY is not a JSON object", async () => {
+    const t = await setup({ runs: RUNS, env: { MODEL_EXTRA_BODY: "[1]" } });
+    dirs.push(t.dir);
+    const { warnings } = await t.run();
+    expect(t.modelCalls).toHaveLength(0);
+    expect(warnings).toEqual([
+      "MODEL_EXTRA_BODY 不是 JSON 对象，摘要改用程序生成",
+    ]);
   });
 
   it("fails loudly with a wrong MCP key", async () => {

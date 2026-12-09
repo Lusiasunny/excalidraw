@@ -197,6 +197,19 @@ describe("/api/chat gatekeeping", () => {
     expect((await POST(bad)).status).toBe(400);
   });
 
+  it("refuses to run when MODEL_EXTRA_BODY is not a JSON object", async () => {
+    process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
+    process.env.MODEL_EXTRA_BODY = "{thinking: off}";
+    try {
+      const { POST } = await import("../chat.js");
+      const res = await POST(body("the-right-access-key"));
+      expect(res.status).toBe(503);
+      expect((await res.json()).error).toBe("model_not_configured");
+    } finally {
+      delete process.env.MODEL_EXTRA_BODY;
+    }
+  });
+
   it("refuses to run when a model URL is set without its key", async () => {
     process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
     process.env.MODEL_BASE_URL = "https://models.example/v1";
@@ -255,5 +268,45 @@ describe("modelConfig", () => {
       fetchImpl: impl,
     });
     expect(urls).toEqual(["https://models.example/v1/chat/completions"]);
+  });
+
+  it("reads MODEL_EXTRA_BODY and refuses one that is not a JSON object", () => {
+    expect(
+      modelConfig(
+        {
+          AI_GATEWAY_API_KEY: "gw",
+          MODEL_EXTRA_BODY: '{"thinking":{"type":"disabled"}}',
+        },
+        oidc,
+      )!.extra,
+    ).toEqual({ thinking: { type: "disabled" } });
+    expect(modelConfig({ AI_GATEWAY_API_KEY: "gw" }, oidc)!.extra).toEqual({});
+    for (const bad of ["{", "[1]", "3", "null"]) {
+      expect(
+        modelConfig({ AI_GATEWAY_API_KEY: "gw", MODEL_EXTRA_BODY: bad }, oidc),
+      ).toBeNull();
+    }
+  });
+
+  it("merges the extra fields into every request without overriding the core ones", async () => {
+    const bodies: any[] = [];
+    const impl = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return reply({ content: "好了" });
+    }) as unknown as typeof fetch;
+    await runDialog({
+      boardId: "b10",
+      messages: [{ role: "user", content: "hi" }],
+      emit: () => undefined,
+      token: async () => "k",
+      extra: { thinking: { type: "disabled" }, model: "other", messages: [] },
+      deadline: Date.now() + 30_000,
+      model: "glm-4.5-flash",
+      store: memoryStore(),
+      fetchImpl: impl,
+    });
+    expect(bodies[0].thinking).toEqual({ type: "disabled" });
+    expect(bodies[0].model).toBe("glm-4.5-flash");
+    expect(bodies[0].messages.length).toBeGreaterThan(1);
   });
 });

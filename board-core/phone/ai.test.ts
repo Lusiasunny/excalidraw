@@ -126,6 +126,27 @@ describe("chatClient", () => {
     });
   });
 
+  it("merges extra fields without overriding the core ones", async () => {
+    const { impl, calls } = fakeFetch(200, {
+      choices: [{ message: { content: "ok" } }],
+    });
+    await chatClient({
+      key: KEY,
+      base: "https://open.bigmodel.cn/api/paas/v4",
+      model: "glm-4.5-flash",
+      extra: { thinking: { type: "disabled" }, model: "other", temperature: 1 },
+      fetchImpl: impl,
+    })([{ role: "user", content: "hi" }]);
+    expect(calls[0].url).toBe(
+      "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    );
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({
+      thinking: { type: "disabled" },
+      model: "glm-4.5-flash",
+      temperature: 0,
+    });
+  });
+
   it("maps a 401 to a readable message", async () => {
     const { impl } = fakeFetch(401, { error: "bad key" });
     await expect(

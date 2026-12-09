@@ -8,7 +8,8 @@
  * - 密钥只从环境变量读（用 Node 的 --env-file 传进来，不打印）；没有就不给模型。
  *   默认两个模型都走 AI Gateway（AI_GATEWAY_API_KEY）。换别家：
  *   聊天模型设 MODEL_BASE_URL + MODEL_API_KEY（任何 OpenAI 兼容服务，模型名用 --chat-model / PHONE_CHAT_MODEL），
- *   Jev 设 JEV_BASE_URL + JEV_API_KEY（TypeSafe 直连；模型名可用 JEV_MODEL 改）。
+ *   Jev 设 JEV_BASE_URL + JEV_API_KEY（TypeSafe 直连 https://api.typesafe.ai，模型名默认 jev-latest，可用 JEV_MODEL 改）。
+ *   MODEL_EXTRA_BODY（JSON 对象）会合并进聊天模型的每次请求，例如智谱关掉思考 {"thinking":{"type":"disabled"}}。
  *   设了别家地址却没给它的密钥，就不调那个模型——AI Gateway 的密钥绝不发给别家。
  * - 模型的回答按请求内容缓存在 --cache（默认 ~/phone-lab/cache），同样的请求第二次不再花钱。
  * - 每个组合跑两遍：第一遍的耗时算「首看」，第二遍（模型走缓存）算「缓存后」，两遍结果不同就记「不确定」。
@@ -72,7 +73,20 @@ const endpoint = (baseVar: string, keyVar: string) => {
 };
 const chatAt = endpoint("MODEL_BASE_URL", "MODEL_API_KEY");
 const jevAt = endpoint("JEV_BASE_URL", "JEV_API_KEY");
-const jevModel = process.env.JEV_MODEL?.trim() || undefined;
+const jevModel =
+  process.env.JEV_MODEL?.trim() ||
+  (jevAt && "base" in jevAt ? "jev-latest" : undefined);
+const chatExtra = (() => {
+  const raw = process.env.MODEL_EXTRA_BODY?.trim();
+  if (!raw) {
+    return undefined;
+  }
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("MODEL_EXTRA_BODY 必须是 JSON 对象");
+  }
+  return value as Record<string, unknown>;
+})();
 
 for (const b of boards) {
   if (!TEST_BOARDS[b]) {
@@ -129,7 +143,7 @@ if (offline) {
   if (chatAt) {
     ctx.chat = cached(
       `chat:${chatModel}`,
-      chatClient({ ...chatAt, model: chatModel }),
+      chatClient({ ...chatAt, model: chatModel, extra: chatExtra }),
     );
   }
 }
