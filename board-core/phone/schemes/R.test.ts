@@ -74,7 +74,7 @@ describe("方案 R：4 块测试白板", () => {
     expect(phoneMetrics(items, res.items).refs).toBe(0);
   });
 
-  it("B3：代码不折行、等宽字不小于 14 px；「运行」是直的短箭头；注释紧跟在代码和输出后面", async () => {
+  it("B3：代码不折行、等宽字不小于 14 px；「运行」是直的短箭头；注释在代码紧上面（不打断「运行」）", async () => {
     const items = desktop("B3");
     const res = await run(items, ctx);
     const plan = res.plan!;
@@ -84,8 +84,9 @@ describe("方案 R：4 块测试白板", () => {
     expect(byId(res.items, "run").points).toHaveLength(2);
     expect(rowOf(plan, "out")).toBe(rowOf(plan, "code") + 1);
     expect(rowOf(plan, "n3")).toBe(rowOf(plan, "out"));
-    expect(rowOf(plan, "n1")).toBe(rowOf(plan, "out") + 1);
-    expect(rowOf(plan, "n2")).toBe(rowOf(plan, "out") + 1);
+    expect(rowOf(plan, "n1")).toBe(rowOf(plan, "code") - 1);
+    expect(rowOf(plan, "n2")).toBe(rowOf(plan, "code") - 1);
+    expect(phoneMetrics(items, res.items).noteGap).toBeLessThan(30);
   });
 
   it("B4：中心在上、8 个想法竖排、计划在下；全部画线、不交叉、中心字大一号", async () => {
