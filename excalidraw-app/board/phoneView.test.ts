@@ -5,7 +5,7 @@ import { TEST_BOARDS } from "../../board-core/fixtures";
 import { layoutBoard } from "../../board-core/layout";
 import { phoneMetrics } from "../../board-core/phone/check";
 
-import { phoneItems, phoneWidth } from "./phoneView";
+import { keepOriginalLayout, phoneItems, phoneWidth } from "./phoneView";
 
 describe("phoneView", () => {
   it("lays out to the screen width, clamped to 320–480 px", () => {
@@ -33,6 +33,11 @@ describe("phoneView", () => {
       }
     },
   );
+
+  it("draws the items as they are with ?layout=original", () => {
+    expect(keepOriginalLayout("?board=b1&layout=original")).toBe(true);
+    expect(keepOriginalLayout("?board=b1")).toBe(false);
+  });
 
   it("leaves an empty board alone", async () => {
     expect(await phoneItems([], 375)).toEqual([]);

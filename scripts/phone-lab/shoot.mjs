@@ -77,7 +77,8 @@ try {
       route.fulfill({ status: 503, body: "{}" }),
     );
     const page = await context.newPage();
-    await page.goto(`${APP}?board=phone-lab`);
+    // layout=original：白板在手机宽度下默认会按方案 R 重排（phoneView.ts），截图要原样画方案的结果
+    await page.goto(`${APP}?board=phone-lab&layout=original`);
     await page.waitForFunction(() => window.h?.app?.state, null, {
       timeout: 30000,
     });
