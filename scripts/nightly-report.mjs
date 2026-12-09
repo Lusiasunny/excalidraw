@@ -220,7 +220,13 @@ const TOOL_NAMES = {
   editor_setup: "准备 VS Code",
   machine_status: "看机器状态",
   runs_recent: "查调用记录",
+  font_list: "查字体",
+  font_publish: "发布字体",
 };
+
+/** 「font_list（查字体）」；表里没有的工具只写一次英文名 */
+const toolLabel = (tool) =>
+  TOOL_NAMES[tool] ? `${tool}（${TOOL_NAMES[tool]}）` : tool;
 
 /** 不用模型时的摘要：只说数据里有的事 */
 export const plainSummary = (f) => {
@@ -230,9 +236,7 @@ export const plainSummary = (f) => {
   const top = f.tools[0];
   const lines = [
     `过去 ${f.window.hours} 小时共 ${f.total} 次调用：成功 ${f.ok} 次，失败 ${f.error} 次，被拦 ${f.blocked} 次。`,
-    `用得最多的是 ${top.tool}（${TOOL_NAMES[top.tool] ?? top.tool}），${
-      top.total
-    } 次；来自 ${f.clients
+    `用得最多的是 ${toolLabel(top.tool)}，${top.total} 次；来自 ${f.clients
       .map((c) => `${c.client} ${c.total} 次`)
       .join("、")}。`,
   ];

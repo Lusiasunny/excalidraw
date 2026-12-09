@@ -326,4 +326,24 @@ describe("helpers", () => {
     expect(md).toContain("| 0 | 0 | 0 | 0 |");
     expect(md).toContain("没取到：x");
   });
+
+  it("names the top tool once, with its Chinese name when known", () => {
+    const facts = (tool: string) => ({
+      window: { hours: 24 },
+      total: 3,
+      ok: 3,
+      error: 0,
+      blocked: 0,
+      tools: [{ tool, total: 3 }],
+      clients: [{ client: "claude", total: 3 }],
+      failures: [],
+      machine: null,
+    });
+    expect(plainSummary(facts("font_list"))).toContain(
+      "用得最多的是 font_list（查字体），3 次",
+    );
+    expect(plainSummary(facts("new_tool"))).toContain(
+      "用得最多的是 new_tool，3 次",
+    );
+  });
 });
