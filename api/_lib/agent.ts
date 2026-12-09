@@ -182,15 +182,29 @@ export interface RunDialogOptions {
   /** 合并进请求的额外字段（见 extraBody）；模型名、消息、工具等核心字段不会被它覆盖 */
   extra?: Record<string, unknown>;
   deadline: number;
+  /**
+   * 模型名；可以写成逗号分隔的列表（例如 "glm-4.7-flash,glm-4.5-flash"）：
+   * 前一个回 429 就立刻换下一个，并在这次对话里一直用它；最后一个才按 Retry-After 等一等再试
+   */
   model?: string;
   store?: Store;
   fetchImpl?: typeof fetch;
 }
 
+/** "a, b" → ["a", "b"]；空的就用默认模型 */
+export const modelList = (raw: string | undefined) => {
+  const names = (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return names.length ? names : [DEFAULT_MODEL];
+};
+
 export const runDialog = async (opts: RunDialogOptions) => {
   const startedAt = Date.now();
   const store = opts.store ?? redisStore;
-  const model = opts.model ?? DEFAULT_MODEL;
+  const models = modelList(opts.model);
+  let current = 0;
   const doFetch = opts.fetchImpl ?? fetch;
   const client = await connectBoard(store);
   let steps = 0;
@@ -223,7 +237,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
         });
         break;
       }
-      const request = async () =>
+      const request = async (model: string) =>
         doFetch(opts.url ?? GATEWAY_URL, {
           method: "POST",
           headers: {
@@ -242,7 +256,13 @@ export const runDialog = async (opts: RunDialogOptions) => {
             Math.max(5_000, opts.deadline - Date.now()),
           ),
         });
-      let res = await request();
+      let res = await request(models[current]);
+      // 列表里还有别的模型：429 就立刻换下一个，不等
+      while (res.status === 429 && current < models.length - 1) {
+        await res.body?.cancel().catch(() => undefined);
+        current++;
+        res = await request(models[current]);
+      }
       // 429 多半是模型服务一时太忙（免费模型常见），过一两秒就好：时间够就再试，最多两次
       for (let retry = 1; res.status === 429 && retry <= RETRY_429; retry++) {
         const wait = retryDelay(res, retry);
@@ -251,7 +271,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
         }
         await res.body?.cancel().catch(() => undefined);
         await new Promise((r) => setTimeout(r, wait));
-        res = await request();
+        res = await request(models[current]);
       }
       if (!res.ok) {
         throw gatewayError(res.status, await res.text().catch(() => ""));
@@ -338,5 +358,10 @@ export const runDialog = async (opts: RunDialogOptions) => {
   } finally {
     await client.close().catch(() => undefined);
   }
-  opts.emit({ type: "done", ms: Date.now() - startedAt, steps, model });
+  opts.emit({
+    type: "done",
+    ms: Date.now() - startedAt,
+    steps,
+    model: models[current],
+  });
 };

@@ -3,8 +3,10 @@
  * 测口令（默认关门、不对 401）、工具循环、推送事件的顺序、纯文本回复、调用记录里的客户端名。
  */
 import {
+  DEFAULT_MODEL,
   GATEWAY_URL,
   modelConfig,
+  modelList,
   plainText,
   runDialog,
   systemPrompt,
@@ -321,6 +323,51 @@ describe("modelConfig", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("switches to the next model on a 429 without waiting, and stays on it", async () => {
+    const sent: string[] = [];
+    let first = true;
+    const impl = (async (_url: string, init: RequestInit) => {
+      const { model } = JSON.parse(String(init.body));
+      sent.push(model);
+      if (model === "fast") {
+        return new Response("{}", { status: 429 });
+      }
+      if (first) {
+        first = false;
+        return reply({
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: { name: "board_read", arguments: "{}" },
+            },
+          ],
+        });
+      }
+      return reply({ content: "好了" });
+    }) as unknown as typeof fetch;
+    const events: AgentEvent[] = [];
+    const t0 = Date.now();
+    await runDialog({
+      boardId: "b13",
+      messages: [{ role: "user", content: "hi" }],
+      emit: (e) => events.push(e),
+      token: async () => "k",
+      deadline: Date.now() + 30_000,
+      model: " fast , steady ",
+      store: memoryStore(),
+      fetchImpl: impl,
+    });
+    // 第一轮 fast 429 → 立刻换 steady；第二轮直接用 steady，不再回头试 fast
+    expect(sent).toEqual(["fast", "steady", "steady"]);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(events.find((e) => e.type === "done")).toMatchObject({
+      model: "steady",
+    });
+    expect(modelList(undefined)).toEqual([DEFAULT_MODEL]);
+    expect(modelList(" , ")).toEqual([DEFAULT_MODEL]);
   });
 
   it("reads MODEL_EXTRA_BODY and refuses one that is not a JSON object", () => {

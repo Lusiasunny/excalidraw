@@ -10,6 +10,7 @@
  *
  * 模型默认走 Vercel AI Gateway：部署后用 OIDC（不用存密钥），本地用 AI_GATEWAY_API_KEY。
  * 配了 MODEL_BASE_URL + MODEL_API_KEY 就改用那个 OpenAI 兼容的服务（见 modelConfig），模型名 CHAT_MODEL。
+ * CHAT_MODEL 可以写逗号分隔的列表（例如 glm-4.7-flash,glm-4.5-flash）：前一个回 429 就换下一个。
  */
 import { getVercelOidcToken } from "@vercel/oidc";
 import { z } from "zod";
