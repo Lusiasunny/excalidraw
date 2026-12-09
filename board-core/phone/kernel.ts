@@ -7,6 +7,7 @@
  *   每个格子至少放得下两个汉字和最长的英文单词（太长的词除外），放不下就把这一行拆开。
  * - 连线：
  *   · 相邻两行：在两行之间的空隙里画，能直就直，不能直就拐一次弯；带标签的箭头各占空隙里的一条横带。
+ *     分叉、汇入的线两端横向有重叠时也拉直，但不能离别的竖线太近、不能穿过别的横线、不能打乱左右顺序。
  *   · 同一行左右相邻：水平短箭头，两格之间留出放标签的宽度；同一对条目之间最多两根。
  *   · 隔行、往回指：走屏幕两侧的通道（往回指默认走右侧，往下跳默认走左侧）。同一起点（或同一终点）
  *     的几条不带标签的线共用一条通道；通道经过的那些行会让出通道的宽度，所以线不会穿过任何方框。
@@ -64,6 +65,8 @@ const GUTTER_PAD = 6;
 const MIN_ARROW_LEN = 24;
 /** 两侧通道占掉之后，每行至少要给内容留这么宽 */
 const CONTENT_MIN = 150;
+/** 分叉、汇入的线拉直时，和同一空隙里别的线的竖段至少隔多远 */
+const FORK_SEP = 14;
 const MUTED = "#495057";
 const CIRCLED = [..."①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"];
 const SHAPE_SCALE: Record<string, number> = {
@@ -873,6 +876,66 @@ export const layoutPhone = (
       const ins = downs.filter((b) => b.to === a.to).length;
       if (hi >= lo && outs === 1 && ins === 1) {
         const x = Math.min(hi, Math.max(lo, centerX(a.from!)));
+        sx.set(a.id, x);
+        tx.set(a.id, x);
+      }
+    }
+    // 分叉、汇入的线（一个方框上有几条线）也尽量拉直：两端横向有重叠，并且拉直后
+    // 和同一空隙里别的线的竖段至少隔 FORK_SEP、不穿过别的线的横段、同一个方框上几条线的左右顺序不变。
+    // 有标签的线，标签就在直线上：还要不出内容区、和别的线的竖段隔开半个标签宽（和下面放标签的判断一致）
+    for (const a of downs) {
+      if (Math.abs(sx.get(a.id)! - tx.get(a.id)!) < 1) {
+        continue;
+      }
+      const s = boxX.get(a.from!)!;
+      const t = boxX.get(a.to!)!;
+      const r = rowOf.get(a.from!)!;
+      const label = labels.get(a.id);
+      const half = label ? label.w / 2 + 4 : 0;
+      const { lo: glo, hi: ghi } = gapBounds(r);
+      const lo = Math.max(s.x + 8, t.x + 8, label ? glo + half : -Infinity);
+      const hi = Math.min(
+        s.x + s.w - 8,
+        t.x + t.w - 8,
+        label ? ghi - half : Infinity,
+      );
+      if (hi < lo) {
+        continue;
+      }
+      const sep = Math.max(FORK_SEP, half);
+      const others = downs.filter(
+        (b) => b.id !== a.id && rowOf.get(b.from!) === r,
+      );
+      const order = (u: number, v: number) => Math.sign(u - v);
+      const fits = (x: number) =>
+        others.every((b) => {
+          const bs = sx.get(b.id)!;
+          const bt = tx.get(b.id)!;
+          if (Math.abs(x - bs) < sep || Math.abs(x - bt) < sep) {
+            return false;
+          }
+          if (
+            Math.abs(bs - bt) >= 1 &&
+            x > Math.min(bs, bt) &&
+            x < Math.max(bs, bt)
+          ) {
+            return false;
+          }
+          if (
+            b.from === a.from &&
+            order(bs, x) !== order(centerX(b.to!), centerX(a.to!))
+          ) {
+            return false;
+          }
+          return !(
+            b.to === a.to &&
+            order(bt, x) !== order(centerX(b.from!), centerX(a.from!))
+          );
+        });
+      const x = [sx.get(a.id)!, tx.get(a.id)!, (lo + hi) / 2, lo, hi]
+        .map((v) => Math.min(hi, Math.max(lo, v)))
+        .find(fits);
+      if (x !== undefined) {
         sx.set(a.id, x);
         tx.set(a.id, x);
       }

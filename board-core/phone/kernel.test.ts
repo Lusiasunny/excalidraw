@@ -183,6 +183,25 @@ describe("phone kernel", () => {
     expect(fanIn[0].points![2][0]).toBeGreaterThan(fanIn[0].points![3][0]);
   });
 
+  it("straightens a fork whose targets sit side by side under the source", () => {
+    const d = desktop("B2");
+    const plan = seqPlan(d);
+    plan.rows = plan.rows.filter((r) => !["store", "vm"].includes(r.ids[0]));
+    const at = plan.rows.findIndex((r) => r.ids[0] === "hook") + 1;
+    plan.rows.splice(at, 0, { ids: ["store", "vm"] });
+    const { items, warnings } = layoutPhone(d, plan);
+    expect(warnings).toEqual([]);
+    const fork = items.filter((i) => i.type === "arrow" && i.from === "hook");
+    expect(fork.map((a) => a.to).sort()).toEqual(["store", "vm"]);
+    // 两条都带标签，两端横向有重叠：都画成直线，标签在线上
+    for (const a of fork) {
+      expect(a.points!.length).toBe(2);
+    }
+    const m = phoneMetrics(d, items);
+    expect(m.issues).toEqual([]);
+    expect(m.crossings).toBe(0);
+  });
+
   it("puts two items side by side and draws an arrow between them", () => {
     const d = desktop("B1");
     const plan = seqPlan(d);
