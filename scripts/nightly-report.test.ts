@@ -1,0 +1,307 @@
+/**
+ * 夜间日报脚本：走真的 /api/mcp 处理链（钥匙校验 + MCP 协议 + runs_recent），内存存储，
+ * 云端机器和 AI Gateway 都换成假的。
+ */
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createMcpHandler, withMcpAuth } from "mcp-handler";
+
+import { clientForKey } from "../api/_lib/auth.js";
+import { sandboxStatus } from "../api/_lib/sandbox.js";
+import {
+  SERVER_INFO,
+  SERVER_INSTRUCTIONS,
+  registerBoardTools,
+} from "../api/_lib/server.js";
+import { memoryStore } from "../api/_lib/store.js";
+
+import {
+  beijingDate,
+  plainSummary,
+  renderReport,
+  run,
+  unknownNumbers,
+} from "./nightly-report.mjs";
+
+import type { RunRecord, Store } from "../api/_lib/store.js";
+
+vi.mock("../api/_lib/sandbox.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../api/_lib/sandbox.js")>();
+  return { ...mod, exec: vi.fn(), sandboxStatus: vi.fn() };
+});
+
+const KEY = "actions-key-0123456789abcdef";
+const MCP_URL = "https://board.test/api/mcp";
+const GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
+const NOW = "2026-12-09T15:00:00.000Z"; // 北京时间 23:00
+
+const rec = (minutesAgo: number, r: Partial<RunRecord>): RunRecord => ({
+  at: new Date(Date.parse(NOW) - minutesAgo * 60_000).toISOString(),
+  tool: "board_write",
+  client: "claude",
+  outcome: "ok",
+  ms: 400,
+  ...r,
+});
+
+/** /api/mcp 的同一套处理链，只是存储换成内存的 */
+const mcpEndpoint = (store: Store) =>
+  withMcpAuth(
+    createMcpHandler((server) => registerBoardTools(server, { store }), {
+      serverInfo: SERVER_INFO,
+      instructions: SERVER_INSTRUCTIONS,
+    }),
+    (_req, token) => {
+      const clientId = clientForKey(token, `actions:${KEY}`);
+      return clientId ? { token: token!, clientId, scopes: [] } : undefined;
+    },
+    { required: true },
+  );
+
+type ModelReply = { status?: number; body: unknown };
+
+const setup = async (opts: {
+  runs?: RunRecord[];
+  model?: ModelReply;
+  env?: Record<string, string>;
+}) => {
+  const store = memoryStore();
+  for (const r of opts.runs ?? []) {
+    await store.recordRun(r);
+  }
+  const endpoint = mcpEndpoint(store);
+  const modelCalls: any[] = [];
+  const fetchImpl = async (url: string, init: RequestInit) => {
+    // 测试环境（jsdom）的 AbortSignal 和 Node 的 Request 不兼容，去掉超时信号
+    const { signal: _signal, ...rest } = init;
+    if (url === MCP_URL) {
+      return endpoint(new Request(url, rest));
+    }
+    if (url === GATEWAY) {
+      modelCalls.push(JSON.parse(String(rest.body)));
+      const reply = opts.model ?? { status: 500, body: {} };
+      return new Response(JSON.stringify(reply.body), {
+        status: reply.status ?? 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const dir = await mkdtemp(path.join(tmpdir(), "nightly-"));
+  const env = {
+    MCP_URL,
+    MCP_KEY: KEY,
+    AI_GATEWAY_API_KEY: "gateway-test-key",
+    REPORT_NOW: NOW,
+    REPORT_DIR: dir,
+    ...opts.env,
+  };
+  return {
+    dir,
+    modelCalls,
+    run: () => run({ env, fetchImpl: fetchImpl as typeof fetch }),
+  };
+};
+
+const RUNS = [
+  rec(10, { tool: "code_run", ms: 1300 }),
+  rec(20, { tool: "code_run", ms: 1500 }),
+  rec(30, {
+    tool: "code_run",
+    outcome: "blocked",
+    ms: 900,
+    reason: "云端机器的 CPU 正忙（2 核配额用了 98%，阈值 85%）| yes (pid 1987)",
+  }),
+  rec(40, { tool: "board_write", client: "codex", ms: 300 }),
+  rec(50, {
+    tool: "board_write",
+    client: "codex",
+    outcome: "error",
+    ms: 20,
+    reason: "参数不对：items.0.text Required",
+  }),
+  rec(60, { tool: "board_read", client: "dialog", ms: 100 }),
+  rec(26 * 60, { tool: "board_read", ms: 100 }), // 统计区间之外
+];
+
+const dirs: string[] = [];
+
+beforeEach(() => {
+  vi.mocked(sandboxStatus).mockResolvedValue({
+    state: "stopped",
+    usage: { usedSeconds: 892, limitSeconds: 10800 },
+  });
+});
+
+afterAll(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
+});
+
+describe("nightly report", () => {
+  it("counts only the last 24 hours and lets the model write the summary", async () => {
+    const t = await setup({
+      runs: RUNS,
+      model: {
+        body: {
+          model: "anthropic/claude-haiku-5.5",
+          choices: [
+            {
+              message: {
+                content:
+                  "**过去 24 小时**共 6 次调用，成功 4 次，失败 1 次，被拦 1 次。\n\n被拦的是 code_run。云端机器今天已用 15 分钟。",
+              },
+            },
+          ],
+        },
+      },
+    });
+    dirs.push(t.dir);
+    const { file, facts, warnings } = await t.run();
+
+    expect(path.basename(file)).toBe("2026-12-09.md");
+    expect(facts).toMatchObject({ total: 6, ok: 4, error: 1, blocked: 1 });
+    expect(facts.tools[0]).toMatchObject({
+      tool: "code_run",
+      total: 3,
+      blocked: 1,
+      medianSec: 1.3,
+      maxSec: 1.5,
+    });
+    expect(facts.clients).toEqual([
+      { client: "claude", total: 3 },
+      { client: "codex", total: 2 },
+      { client: "dialog", total: 1 },
+    ]);
+    expect(facts.machine).toEqual({
+      state: "stopped",
+      usedMinutes: 15,
+      limitMinutes: 180,
+    });
+    expect(warnings).toEqual([]);
+
+    // 模型只拿到算好的数字，没有别的
+    expect(t.modelCalls).toHaveLength(1);
+    expect(JSON.parse(t.modelCalls[0].messages[1].content)).toEqual(facts);
+
+    const md = await readFile(file, "utf8");
+    expect(md).toContain("# 白板服务日报 · 2026-12-09");
+    expect(md).toContain("统计区间：2026-12-08 23:00 – 2026-12-09 23:00");
+    expect(md).toContain("过去 24 小时共 6 次调用"); // 去掉了 Markdown 加粗
+    expect(md).not.toContain("**");
+    expect(md).toContain("| 6 | 4 | 1 | 1 |");
+    expect(md).toContain("| code_run | 3 | 0 | 1 | 1.3 s | 1.5 s |");
+    expect(md).toContain("98%，阈值 85%）\\| yes"); // 原因里的 | 转义了
+    expect(md).toContain("摘要：anthropic/claude-haiku-5.5 根据上面的数字撰写");
+  });
+
+  it("drops the model's text when it contains a number that is not in the data", async () => {
+    const t = await setup({
+      runs: RUNS,
+      model: {
+        body: {
+          choices: [
+            {
+              message: {
+                content: "共 6 次调用，服务器 2 核 CPU 负载 11，需要扩容。",
+              },
+            },
+          ],
+        },
+      },
+    });
+    dirs.push(t.dir);
+    const { file, warnings } = await t.run();
+    const md = await readFile(file, "utf8");
+    expect(md).not.toContain("负载");
+    expect(md).toContain(
+      "过去 24 小时共 6 次调用：成功 4 次，失败 1 次，被拦 1 次。",
+    );
+    expect(warnings[0]).toContain("数据里没有的数字：11");
+  });
+
+  it("falls back to the plain summary when the gateway refuses", async () => {
+    const t = await setup({
+      runs: RUNS,
+      model: {
+        status: 403,
+        body: { error: { type: "customer_verification_required" } },
+      },
+    });
+    dirs.push(t.dir);
+    const { file, warnings } = await t.run();
+    expect(warnings[0]).toContain(
+      "AI Gateway 返回 403（customer_verification_required）",
+    );
+    const md = await readFile(file, "utf8");
+    expect(md).toContain(
+      "摘要：程序生成（模型 anthropic/claude-haiku-5.5 没用上",
+    );
+    expect(md).not.toContain("gateway-test-key");
+  });
+
+  it("does not call the model when there were no calls", async () => {
+    const t = await setup({ runs: [] });
+    dirs.push(t.dir);
+    const { file, warnings } = await t.run();
+    expect(t.modelCalls).toHaveLength(0);
+    expect(warnings).toEqual([]);
+    const md = await readFile(file, "utf8");
+    expect(md).toContain("过去 24 小时没有任何调用。");
+    expect(md).not.toContain("## 各工具");
+  });
+
+  it("still writes the report when the machine status is unavailable", async () => {
+    vi.mocked(sandboxStatus).mockRejectedValue(new Error("boom"));
+    const t = await setup({ runs: RUNS, env: { AI_GATEWAY_API_KEY: "" } });
+    dirs.push(t.dir);
+    const { file, warnings } = await t.run();
+    expect(warnings).toEqual(["没有配置 AI_GATEWAY_API_KEY，摘要改用程序生成"]);
+    const md = await readFile(file, "utf8");
+    expect(md).toContain("没取到：machine_status 报错：服务器内部错误");
+  });
+
+  it("fails loudly with a wrong MCP key", async () => {
+    const t = await setup({ env: { MCP_KEY: "wrong-key-0123456789abcdef" } });
+    dirs.push(t.dir);
+    await expect(t.run()).rejects.toThrow("MCP 钥匙不对（401）");
+  });
+});
+
+describe("helpers", () => {
+  it("names the file by the Beijing date", () => {
+    expect(beijingDate(new Date("2026-12-09T15:59:00Z"))).toBe("2026-12-09");
+    expect(beijingDate(new Date("2026-12-09T16:00:00Z"))).toBe("2026-12-10");
+  });
+
+  it("compares numbers by value", () => {
+    const facts = { window: { from: "2026-12-09 09:05" }, n: 1.5 };
+    expect(unknownNumbers("12 月 9 日 9 点 5 分，1.5 秒", facts)).toEqual([]);
+    expect(unknownNumbers("负载 11，2.5 秒", facts)).toEqual(["11", "2.5"]);
+  });
+
+  it("renders an empty day without tables", () => {
+    const facts = {
+      window: { from: "a", to: "b", hours: 24 },
+      total: 0,
+      ok: 0,
+      error: 0,
+      blocked: 0,
+      tools: [],
+      clients: [],
+      detailComplete: true,
+      detailCount: 0,
+      failures: [],
+      machine: null,
+    };
+    const md = renderReport(facts, plainSummary(facts), {
+      date: "2026-12-09",
+      generatedAt: "2026-12-09 23:01",
+      summarySource: "程序生成",
+      machineError: "x",
+    });
+    expect(md).toContain("| 0 | 0 | 0 | 0 |");
+    expect(md).toContain("没取到：x");
+  });
+});
