@@ -1,4 +1,4 @@
-# 夜间日报：每天北京时间 23:00 统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库。
+# 夜间日报：每天北京时间 23:00 前后统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库。
 # 数字全由 scripts/nightly-report.mjs 算好，模型只负责写成几段话（见脚本开头的说明）。
 # 只改 reports/ 的提交不会触发 Vercel 重新部署（vercel.json 的 ignoreCommand）。
 #
@@ -10,7 +10,9 @@ name: Nightly report
 
 on:
   schedule:
-    - cron: "0 15 * * *" # UTC 15:00 = 北京时间 23:00；GitHub 的定时任务常晚几分钟
+    # UTC 14:50 = 北京时间 22:50。不排在整点：GitHub 文档写明整点负载最高，定时任务会推迟，太忙时直接丢掉
+    # （12-09 排在 15:00 的那次就没跑）。实际一般晚几分钟才开始，所以落在 23:00 前后，离北京零点也留足余量。
+    - cron: "50 14 * * *"
   workflow_dispatch:
 
 permissions:

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 夜间日报（GitHub Actions 每天北京时间 23:00 跑一次，也可以手动触发）。
+ * 夜间日报（GitHub Actions 每天北京时间 23:00 前后跑一次，排在 22:50、避开整点高峰；也可以手动触发）。
  *
  * 1. 用 actions 那把 MCP 钥匙调 runs_recent、machine_status，拿过去 24 小时的调用记录；
  * 2. 所有数字都在这里算好：各工具、各客户端的次数，成功 / 失败 / 被拦，耗时；
