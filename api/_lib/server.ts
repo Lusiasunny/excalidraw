@@ -27,6 +27,7 @@ import {
 } from "./code-tools.js";
 import {
   FONT_NAME,
+  FONT_VERSION,
   MAX_FONT_BYTES,
   describeFonts,
   publishFont,
@@ -443,11 +444,9 @@ export const registerBoardTools = (
           )
           .describe("字体名，例如 Sprout"),
         version: z
-          .number()
-          .int()
-          .min(1)
-          .max(1_000_000)
-          .describe("版本号，正整数，要比已上线的最新版本大"),
+          .string()
+          .regex(FONT_VERSION, "点分的数字，例如 0.1、0.2、1.0.3")
+          .describe("版本号，例如 0.1、0.2，要比已上线的最新版本大"),
         size: z
           .number()
           .int()
@@ -458,6 +457,16 @@ export const registerBoardTools = (
           .string()
           .regex(/^[0-9a-fA-F]{64}$/, "64 位十六进制")
           .describe("文件的 sha256（shasum -a 256 文件）"),
+        glyphs: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("这一版有哪些字，例如 A-Z a-z 0-9 space . , ! ? -"),
+        note: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("这一版改了什么，一两句话"),
       }),
     },
     async (args, ctx) => {

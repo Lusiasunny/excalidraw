@@ -91,7 +91,7 @@ export interface BoardState {
 
 export interface BoardFont {
   id: number;
-  version: number;
+  version: string;
   url: string;
 }
 

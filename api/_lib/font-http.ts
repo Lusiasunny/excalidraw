@@ -4,6 +4,7 @@
 import {
   CONTENT_TYPES,
   FONT_NAME,
+  FONT_VERSION,
   FontError,
   MAX_FONT_BYTES,
   acceptUpload,
@@ -19,9 +20,9 @@ export const fail = (status: number, error: string, message: string) =>
 export const serveFont = async (request: Request, store: FontStore) => {
   const url = new URL(request.url);
   const family = url.searchParams.get("family") ?? "";
-  const version = Number(url.searchParams.get("v"));
-  if (!FONT_NAME.test(family) || !Number.isInteger(version) || version < 1) {
-    return fail(400, "bad_request", "要给 family 和 v（正整数）");
+  const version = url.searchParams.get("v") ?? "";
+  if (!FONT_NAME.test(family) || !FONT_VERSION.test(version)) {
+    return fail(400, "bad_request", "要给 family 和 v（版本号，例如 0.2）");
   }
   const found = await store.read(family, version);
   if (!found) {

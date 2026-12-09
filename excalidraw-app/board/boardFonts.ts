@@ -12,7 +12,7 @@ import { FONT_FAMILY } from "@excalidraw/common";
 
 import type { BoardFont } from "../../board-core/types";
 
-const loaded = new Map<string, { version: number; face: FontFace }>();
+const loaded = new Map<string, { version: string; face: FontFace }>();
 
 export interface FontSync {
   /** 已经能用的自定义字体：名字 → 编号（交给 toSkeletons） */

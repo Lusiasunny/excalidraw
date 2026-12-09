@@ -5,6 +5,8 @@
  * agent 用 curl -X PUT --data-binary @file 上传 → 服务器校验（令牌、大小 ≤ 1 MB、文件开头的格式标识、
  * 和登记时说的大小 / sha256 一致）后存下 → 浏览器从 /api/font?family=…&v=… 下载（带版本号，永久缓存）。
  *
+ * 版本号是点分的数字（0.1、0.2、1.0.3），按数字逐段比大小（0.10 比 0.9 新）。
+ *
  * Upstash 里的键：
  *   font:ids               hash 字体名 → 编号（第一次发布时分配，从 1001 起，之后永远不变）
  *   font:nextid            编号计数器
@@ -22,6 +24,8 @@ import { Redis } from "@upstash/redis";
 
 import { BUILTIN_FONT_IDS } from "../../board-core/skeleton.js";
 
+import { ToolError } from "./hooks.js";
+
 import type { BoardFont, BoardState } from "../../board-core/types.js";
 
 export const MAX_FONT_BYTES = 1024 * 1024;
@@ -30,6 +34,22 @@ export const FIRST_FONT_ID = 1001;
 
 /** 字体名：字母开头，字母数字、空格、_、-，最多 32 个字符 */
 export const FONT_NAME = /^[A-Za-z][A-Za-z0-9 _-]{0,31}$/;
+
+/** 版本号：1–4 段数字，用点隔开，例如 0.1、0.2、1.0.3 */
+export const FONT_VERSION = /^\d{1,6}(\.\d{1,6}){0,3}$/;
+
+/** 按数字逐段比较版本号：a 新返回正数，一样返回 0（1 和 1.0 算一样） */
+export const compareVersions = (a: string, b: string) => {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) {
+      return d;
+    }
+  }
+  return 0;
+};
 
 export type FontFormat = "woff2" | "woff" | "otf" | "ttf";
 
@@ -41,12 +61,16 @@ export const CONTENT_TYPES: Record<FontFormat, string> = {
 };
 
 export interface FontVersion {
-  version: number;
+  version: string;
   size: number;
   sha256: string;
   format: FontFormat;
   /** 上线时间（ISO，服务器时间） */
   at: string;
+  /** 这一版有哪些字，例如 "A-Z a-z 0-9"（发布时说的） */
+  glyphs?: string;
+  /** 这一版改了什么（发布时说的） */
+  note?: string;
 }
 
 export interface FontEntry {
@@ -57,9 +81,11 @@ export interface FontEntry {
 
 export interface UploadGrant {
   family: string;
-  version: number;
+  version: string;
   size: number;
   sha256: string;
+  glyphs?: string;
+  note?: string;
 }
 
 export interface FontStore {
@@ -74,7 +100,7 @@ export interface FontStore {
   save(family: string, meta: FontVersion, bytes: Uint8Array): Promise<boolean>;
   read(
     family: string,
-    version: number,
+    version: string,
   ): Promise<{ meta: FontVersion; bytes: Uint8Array } | null>;
 }
 
@@ -108,11 +134,13 @@ export const sha256Hex = (bytes: Uint8Array) =>
 export const newUploadToken = () => randomBytes(24).toString("base64url");
 
 /** 字体文件的地址（带版本号，内容永远不变，可以永久缓存） */
-export const fontPath = (family: string, version: number) =>
-  `/api/font?family=${encodeURIComponent(family)}&v=${version}`;
+export const fontPath = (family: string, version: string) =>
+  `/api/font?family=${encodeURIComponent(family)}&v=${encodeURIComponent(
+    version,
+  )}`;
 
 const latestFirst = (vs: FontVersion[]) =>
-  [...vs].sort((a, b) => b.version - a.version);
+  [...vs].sort((a, b) => compareVersions(b.version, a.version));
 
 // ---------------------------------------------------------------- Upstash
 
@@ -136,7 +164,7 @@ const redis = () => {
 const IDS = "font:ids";
 const NEXT_ID = "font:nextid";
 const versionsKey = (family: string) => `font:versions:${family}`;
-const fileKey = (family: string, v: number) => `font:file:${family}:${v}`;
+const fileKey = (family: string, v: string) => `font:file:${family}:${v}`;
 const grantKey = (token: string) => `font:upload:${token}`;
 
 // KEYS[1]=font:ids KEYS[2]=font:nextid ARGV[1]=字体名 ARGV[2]=第一个编号
@@ -235,7 +263,7 @@ export const memoryFontStore = (
 ): FontStore & { grants: Map<string, unknown> } => {
   const ids = new Map<string, number>();
   let next = 0;
-  const versions = new Map<string, Map<number, FontVersion>>();
+  const versions = new Map<string, Map<string, FontVersion>>();
   const files = new Map<string, Uint8Array>();
   const grants = new Map<string, { grant: UploadGrant; until: number }>();
   const store = {
@@ -277,12 +305,12 @@ export const memoryFontStore = (
         return false;
       }
       files.set(key, bytes);
-      const vs = versions.get(family) ?? new Map<number, FontVersion>();
+      const vs = versions.get(family) ?? new Map<string, FontVersion>();
       vs.set(meta.version, meta);
       versions.set(family, vs);
       return true;
     },
-    async read(family: string, version: number) {
+    async read(family: string, version: string) {
       const bytes = files.get(`${family}:${version}`);
       const meta = versions.get(family)?.get(version);
       return bytes && meta ? { meta, bytes } : null;
@@ -321,7 +349,8 @@ export const fontsForBoard = async (
   return out;
 };
 
-export class FontError extends Error {
+/** 参数或文件不对：继承 ToolError，说明原样给模型看（工具里）；HTTP 接口按 status 回 */
+export class FontError extends ToolError {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
   }
@@ -338,6 +367,8 @@ export const describeFonts = (entries: FontEntry[]) =>
       size: v.size,
       sha256: v.sha256,
       at: v.at,
+      ...(v.glyphs ? { glyphs: v.glyphs } : {}),
+      ...(v.note ? { note: v.note } : {}),
       url: fontPath(e.family, v.version),
     })),
   }));
@@ -358,6 +389,13 @@ export const publishFont = async (
       "字体名要以字母开头，只用字母、数字、空格、_、-，最多 32 个字符",
     );
   }
+  if (!FONT_VERSION.test(req.version)) {
+    throw new FontError(
+      400,
+      "bad_version",
+      "版本号要写成点分的数字，例如 0.1、0.2、1.0.3",
+    );
+  }
   if (req.size > MAX_FONT_BYTES) {
     throw new FontError(413, "too_large", "字体文件不能超过 1 MB");
   }
@@ -373,8 +411,8 @@ export const publishFont = async (
       url: `${origin}${fontPath(req.family, existing.version)}`,
     };
   }
-  const latest = entry?.versions[0]?.version ?? 0;
-  if (req.version <= latest) {
+  const latest = entry?.versions[0]?.version;
+  if (latest !== undefined && compareVersions(req.version, latest) <= 0) {
     throw new FontError(
       409,
       "old_version",
@@ -440,6 +478,8 @@ export const acceptUpload = async (
     sha256,
     format,
     at: now().toISOString(),
+    ...(grant.glyphs ? { glyphs: grant.glyphs } : {}),
+    ...(grant.note ? { note: grant.note } : {}),
   };
   const saved = await store.save(grant.family, meta, bytes);
   if (!saved) {
