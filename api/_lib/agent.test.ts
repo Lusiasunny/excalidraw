@@ -270,6 +270,59 @@ describe("modelConfig", () => {
     expect(urls).toEqual(["https://models.example/v1/chat/completions"]);
   });
 
+  it("retries a 429 while there is time, then gives up with a readable error", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const busy = () =>
+        new Response('{"error":{"code":"1305"}}', {
+          status: 429,
+          headers: { "retry-after": "1" },
+        });
+      const impl = (async () => {
+        calls++;
+        return calls < 3 ? busy() : reply({ content: "好了" });
+      }) as unknown as typeof fetch;
+      const events: AgentEvent[] = [];
+      const run = runDialog({
+        boardId: "b11",
+        messages: [{ role: "user", content: "hi" }],
+        emit: (e) => events.push(e),
+        token: async () => "k",
+        deadline: Date.now() + 60_000,
+        store: memoryStore(),
+        fetchImpl: impl,
+      });
+      await vi.runAllTimersAsync();
+      await run;
+      expect(calls).toBe(3);
+      expect(events.find((e) => e.type === "text")).toMatchObject({
+        text: "好了",
+      });
+
+      // 一直 429：试满两次就报错，不无限重试
+      calls = -100;
+      const run2 = runDialog({
+        boardId: "b12",
+        messages: [{ role: "user", content: "hi" }],
+        emit: () => undefined,
+        token: async () => "k",
+        deadline: Date.now() + 60_000,
+        store: memoryStore(),
+        fetchImpl: (async () => {
+          calls++;
+          return busy();
+        }) as unknown as typeof fetch,
+      });
+      const settled = run2.catch((e) => e);
+      await vi.runAllTimersAsync();
+      expect((await settled).message).toBe("模型请求太频繁，稍后再试");
+      expect(calls).toBe(-97);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads MODEL_EXTRA_BODY and refuses one that is not a JSON object", () => {
     expect(
       modelConfig(

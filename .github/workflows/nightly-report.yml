@@ -4,7 +4,7 @@
 #
 # 要配的 Secrets：MCP_URL（…/api/mcp）、MCP_KEY（MCP_KEYS 里 actions 那把），再加模型的钥匙二选一：
 # - 走 AI Gateway：Secret AI_GATEWAY_API_KEY；
-# - 走别家 OpenAI 兼容服务：Variable MODEL_BASE_URL、REPORT_MODEL，Secret MODEL_API_KEY
+# - 走别家 OpenAI 兼容服务：Variable MODEL_BASE_URL、REPORT_MODEL（可选 MODEL_EXTRA_BODY），Secret MODEL_API_KEY
 #   （设了 MODEL_BASE_URL 就只用 MODEL_API_KEY，AI Gateway 的钥匙不会发给别家）。
 name: Nightly report
 
@@ -45,6 +45,7 @@ jobs:
           MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           REPORT_MODEL: ${{ vars.REPORT_MODEL }}
+          MODEL_EXTRA_BODY: ${{ vars.MODEL_EXTRA_BODY }}
         run: node scripts/nightly-report.mjs
 
       - name: Commit report

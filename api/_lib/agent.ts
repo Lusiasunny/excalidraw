@@ -21,6 +21,16 @@ import type { ChatEvent } from "../../board-core/types.js";
 export const GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 export const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
 export const MAX_STEPS = 12;
+/** 模型回 429 时最多再试几次；每次等 Retry-After（最多 5 秒），没有就等 1.5 秒、3 秒 */
+export const RETRY_429 = 2;
+/** 剩下的时间不到这么多就不再试，留给模型真正干活 */
+const RETRY_MIN_LEFT_MS = 15_000;
+const retryDelay = (res: Response, retry: number) => {
+  const after = Number(res.headers.get("retry-after"));
+  return Number.isFinite(after) && after > 0
+    ? Math.min(after, 5) * 1000
+    : 1500 * retry;
+};
 const TOOL_RESULT_CHARS = 6000;
 
 export interface ChatMessage {
@@ -213,24 +223,36 @@ export const runDialog = async (opts: RunDialogOptions) => {
         });
         break;
       }
-      const res = await doFetch(opts.url ?? GATEWAY_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${await opts.token()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          ...opts.extra,
-          model,
-          messages: history,
-          tools: modelTools,
-          max_tokens: 4000,
-          temperature: 0.2,
-        }),
-        signal: AbortSignal.timeout(
-          Math.max(5_000, opts.deadline - Date.now()),
-        ),
-      });
+      const request = async () =>
+        doFetch(opts.url ?? GATEWAY_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await opts.token()}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ...opts.extra,
+            model,
+            messages: history,
+            tools: modelTools,
+            max_tokens: 4000,
+            temperature: 0.2,
+          }),
+          signal: AbortSignal.timeout(
+            Math.max(5_000, opts.deadline - Date.now()),
+          ),
+        });
+      let res = await request();
+      // 429 多半是模型服务一时太忙（免费模型常见），过一两秒就好：时间够就再试，最多两次
+      for (let retry = 1; res.status === 429 && retry <= RETRY_429; retry++) {
+        const wait = retryDelay(res, retry);
+        if (opts.deadline - Date.now() < wait + RETRY_MIN_LEFT_MS) {
+          break;
+        }
+        await res.body?.cancel().catch(() => undefined);
+        await new Promise((r) => setTimeout(r, wait));
+        res = await request();
+      }
       if (!res.ok) {
         throw gatewayError(res.status, await res.text().catch(() => ""));
       }
