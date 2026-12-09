@@ -325,6 +325,58 @@ describe("modelConfig", () => {
     }
   });
 
+  it("stops politely instead of failing when the model is busy after tools already ran", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const impl = (async () => {
+        calls++;
+        if (calls === 1) {
+          return reply({
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "board_write",
+                  arguments: JSON.stringify({
+                    items: [{ id: "h", type: "heading", text: "标题" }],
+                  }),
+                },
+              },
+            ],
+          });
+        }
+        return new Response("{}", { status: 429 });
+      }) as unknown as typeof fetch;
+      const events: AgentEvent[] = [];
+      const store = memoryStore();
+      const run = runDialog({
+        boardId: "b14",
+        messages: [{ role: "user", content: "hi" }],
+        emit: (e) => events.push(e),
+        token: async () => "k",
+        deadline: Date.now() + 60_000,
+        store,
+        fetchImpl: impl,
+      });
+      await vi.runAllTimersAsync();
+      await run;
+      expect(events.map((e) => e.type)).toEqual([
+        "step",
+        "board",
+        "text",
+        "done",
+      ]);
+      expect(events.find((e) => e.type === "text")).toMatchObject({
+        text: expect.stringContaining("太忙"),
+      });
+      expect((await store.readBoard("b14"))?.items).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("switches to the next model on a 429 without waiting, and stays on it", async () => {
     const sent: string[] = [];
     let first = true;

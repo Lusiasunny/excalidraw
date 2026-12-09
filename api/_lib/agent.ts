@@ -65,6 +65,7 @@ export const systemPrompt = (boardId: string, summary: string) =>
 怎么画：
 - board_write 写条目：heading 标题、text 段落、list 列表、note 便签、box 方框、code 代码块、arrow 箭头。
 - 位置由服务器排版，不要给坐标。尽量一次 board_write 写完所有条目和箭头（箭头可以连同一次写入里的新条目）。
+- 讲解、介绍、「写到白板上」这类请求：写一个 heading 标题、一段 text 说明，要点画成 box，再用 arrow 连出它们之间的关系（谁调用谁、谁接着谁、谁把结果交给谁）。不要只放几个孤立的方框。
 - 流程、步骤、调用关系画成 box + arrow；补充说明用 note，并用 near 指向它解释的条目。
 - 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
 - 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
@@ -272,6 +273,15 @@ export const runDialog = async (opts: RunDialogOptions) => {
         await res.body?.cancel().catch(() => undefined);
         await new Promise((r) => setTimeout(r, wait));
         res = await request(models[current]);
+      }
+      if (res.status === 429 && steps > 0) {
+        // 工具已经跑过了（白板多半已经改好），只是下一轮要不到模型：停下来说明，不当成失败
+        await res.body?.cancel().catch(() => undefined);
+        opts.emit({
+          type: "text",
+          text: "模型这会儿太忙，先停在这里。上面列出的工具都已经执行完，白板上的改动都保留了。",
+        });
+        break;
       }
       if (!res.ok) {
         throw gatewayError(res.status, await res.text().catch(() => ""));
