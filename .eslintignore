@@ -9,3 +9,6 @@ packages/excalidraw/types
 examples/**/public
 dev-dist
 coverage
+# 第 7 项：agent 读写的原文（约定、题目、记录、样张），保持原样；只格式化 README
+fontlab/*
+!fontlab/README.md

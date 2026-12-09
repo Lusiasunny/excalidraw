@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pebble 0.2 specimen</title>
+<style>
+  @font-face {
+    font-family: "PebbleTest";
+    src: url("../dist/Pebble-0.2.woff2") format("woff2");
+    font-display: block;
+  }
+  /* 只用来和上一版对比（只读，不改 0.1 文件） */
+  @font-face {
+    font-family: "PebblePrev";
+    src: url("../dist/Pebble-0.1.woff2") format("woff2");
+    font-display: block;
+  }
+  html, body { margin: 0; background: #fff; color: #111; }
+  body { padding: 28px 36px; width: 1720px; }
+  /* 缺字会掉回 Courier（有衬线等宽），一眼能看出来 */
+  .f { font-family: "PebbleTest", "Courier New", monospace; }
+  .prev { font-family: "PebblePrev", "Courier New", monospace; }
+  .s96 { font-size: 96px; line-height: 1.22; }
+  .s36 { font-size: 36px; line-height: 1.4; }
+  .s20 { font-size: 20px; line-height: 1.5; }
+  .label { font: 13px Menlo, monospace; color: #b00; margin: 18px 0 2px; }
+  .tag { font: 12px Menlo, monospace; color: #888; display: inline-block; width: 70px; }
+</style>
+</head>
+<body>
+  <div class="label">Pebble 0.2 · 96px</div>
+  <section id="s96" class="f s96">
+    <div>ABCDEFGHIJKLM</div>
+    <div>NOPQRSTUVWXYZ</div>
+    <div>abcdefghijklm</div>
+    <div>nopqrstuvwxyz</div>
+    <div>0123456789 . , ! ? -</div>
+    <div>: ; ' " ( ) / &amp; @ # _ + =</div>
+    <div>The quick brown fox jumps over the lazy dog.</div>
+    <div>THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG!</div>
+    <div>0123456789</div>
+    <div>https://example.com/a_b?x=1&amp;y=2 (ok) @me #3 'hi' "yo" a+b=c; d:e</div>
+    <div>Il1 Illinois little</div>
+  </section>
+  <div class="label">36px · 0.1 (上一版，只读对比) vs 0.2</div>
+  <section id="s36" class="s36">
+    <div><span class="tag">0.1</span><span class="prev">Il1 Illinois little tilt</span></div>
+    <div><span class="tag">0.2</span><span class="f">Il1 Illinois little tilt</span></div>
+    <div><span class="tag">0.2</span><span class="f">https://example.com/a_b?x=1&amp;y=2 (ok) @me #3 'hi' "yo" a+b=c; d:e</span></div>
+  </section>
+  <div class="label">Pebble 0.2 · 20px</div>
+  <section id="s20" class="f s20">
+    <div>ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 . , ! ? - : ; ' " ( ) / &amp; @ # _ + =</div>
+    <div>The quick brown fox jumps over the lazy dog.</div>
+    <div>THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG!</div>
+    <div>0123456789</div>
+    <div>https://example.com/a_b?x=1&amp;y=2 (ok) @me #3 'hi' "yo" a+b=c; d:e</div>
+    <div>Il1 Illinois little - Hello, world! Is this the right font? Yes - it is. Sphinx of black quartz, judge my vow.</div>
+    <div>fontlab/build.py: if (a == b) x_1 = "ok"; # note @home &amp; more (1+1=2)</div>
+  </section>
+  <div class="label">detail · 200px</div>
+  <section id="detail" class="f" style="font-size:200px; line-height:1.15">
+    <div>&amp;@#(x)/_+=</div>
+    <div>a:b; 'c' "d"</div>
+    <div>Il1 lilt</div>
+  </section>
+</body>
+</html>
