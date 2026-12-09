@@ -52,7 +52,7 @@ const describeError = async (res: Response, who: string) => {
     res.status === 401 || res.status === 403
       ? "（密钥不对或没有权限）"
       : res.status === 402
-      ? "（余额不足：AI Gateway 要先绑卡领免费额度）"
+      ? "（余额不足：AI Gateway 要先绑卡领免费额度，别家要先充值）"
       : res.status === 429
       ? "（请求太快或额度用完）"
       : "";

@@ -5,7 +5,11 @@
  *     scripts/phone-lab/run.ts [--schemes base,R,J1,J2,L,E] [--boards B1,B2,B3,B4] [--out 目录] \
  *     [--cache 目录 | --no-cache] [--offline] [--chat-model 模型]
  *
- * - 密钥只从环境变量 AI_GATEWAY_API_KEY 读（用 Node 的 --env-file 传进来，不打印）；没有就不给模型。
+ * - 密钥只从环境变量读（用 Node 的 --env-file 传进来，不打印）；没有就不给模型。
+ *   默认两个模型都走 AI Gateway（AI_GATEWAY_API_KEY）。换别家：
+ *   聊天模型设 MODEL_BASE_URL + MODEL_API_KEY（任何 OpenAI 兼容服务，模型名用 --chat-model / PHONE_CHAT_MODEL），
+ *   Jev 设 JEV_BASE_URL + JEV_API_KEY（TypeSafe 直连；模型名可用 JEV_MODEL 改）。
+ *   设了别家地址却没给它的密钥，就不调那个模型——AI Gateway 的密钥绝不发给别家。
  * - 模型的回答按请求内容缓存在 --cache（默认 ~/phone-lab/cache），同样的请求第二次不再花钱。
  * - 每个组合跑两遍：第一遍的耗时算「首看」，第二遍（模型走缓存）算「缓存后」，两遍结果不同就记「不确定」。
  * - --offline 模拟断网：模型客户端一律报错，看方案能不能自己退回。
@@ -55,7 +59,20 @@ const cacheDir = flag("no-cache")
 const offline = flag("offline");
 const chatModel =
   opt("chat-model") ?? process.env.PHONE_CHAT_MODEL ?? DEFAULT_CHAT_MODEL;
-const key = process.env.AI_GATEWAY_API_KEY;
+
+/** 一个模型用哪个地址、哪把钥匙：设了自己的地址就只认自己的密钥 */
+const endpoint = (baseVar: string, keyVar: string) => {
+  const base = process.env[baseVar]?.trim();
+  if (base) {
+    const key = process.env[keyVar]?.trim();
+    return key ? { base, key } : null;
+  }
+  const key = process.env.AI_GATEWAY_API_KEY?.trim();
+  return key ? { key } : null;
+};
+const chatAt = endpoint("MODEL_BASE_URL", "MODEL_API_KEY");
+const jevAt = endpoint("JEV_BASE_URL", "JEV_API_KEY");
+const jevModel = process.env.JEV_MODEL?.trim() || undefined;
 
 for (const b of boards) {
   if (!TEST_BOARDS[b]) {
@@ -105,10 +122,23 @@ const ctx: SchemeContext = { width: PHONE_WIDTH };
 if (offline) {
   ctx.jev = down;
   ctx.chat = down;
-} else if (key) {
-  ctx.jev = cached("jev", jevClient({ key }));
-  ctx.chat = cached(`chat:${chatModel}`, chatClient({ key, model: chatModel }));
+} else {
+  if (jevAt) {
+    ctx.jev = cached("jev", jevClient({ ...jevAt, model: jevModel }));
+  }
+  if (chatAt) {
+    ctx.chat = cached(
+      `chat:${chatModel}`,
+      chatClient({ ...chatAt, model: chatModel }),
+    );
+  }
 }
+const modelNames = offline
+  ? null
+  : {
+      jev: jevAt ? jevModel ?? "typesafe-ai/jev" : null,
+      chat: chatAt ? chatModel : null,
+    };
 
 // ---------------------------------------------------------------- 跑
 const load = async (name: string): Promise<Scheme> => {
@@ -221,8 +251,7 @@ writeFileSync(
     {
       at: new Date().toISOString(),
       offline,
-      model:
-        key && !offline ? { jev: "typesafe-ai/jev", chat: chatModel } : null,
+      model: modelNames?.jev || modelNames?.chat ? modelNames : null,
       rows,
     },
     null,
@@ -265,8 +294,10 @@ process.stdout.write(
   }板数：${boards.join("、")}；${
     offline
       ? "离线模式"
-      : key
-      ? `模型：Jev + ${chatModel}`
+      : modelNames?.jev || modelNames?.chat
+      ? `模型：Jev ${modelNames.jev ? "有" : "没有"}，聊天 ${
+          modelNames.chat ?? "没有"
+        }`
       : "没有密钥（不调模型）"
   }\n结果：${out}\n截图：node scripts/phone-lab/shoot.mjs ${out}\n`,
 );
