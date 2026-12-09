@@ -79,34 +79,69 @@ export const textBlockHeight = (lines: number, fontSize: number) =>
 
 const isWideChar = (ch: string) => isWide(ch.codePointAt(0) ?? 0);
 
-/** 把一段话切成可以断行的小块：空格、一个中日韩字、或一串连着的其他字符（英文单词、网址） */
+/** 不能出现在行首的标点（中文排版的「行首禁则」）：和前一个字连在一起 */
+const NO_LINE_START = new Set([..."。，、；：！？）」』】》〉…%％,.;:!?)]}"]);
+/** 不能出现在行尾的全角开括号、开引号：和后一个字连在一起 */
+const NO_LINE_END = new Set([..."（「『【《〈“‘"]);
+
+/**
+ * 把一段话切成可以断行的小块：空格、一个中日韩字、或一串连着的其他字符（英文单词、网址）。
+ * 句号、逗号、闭括号这类标点跟着前一块走，开括号跟着后一块走，所以不会出现以「。」开头的行。
+ */
 const tokenize = (paragraph: string): string[] => {
   const tokens: string[] = [];
   let word = "";
+  let prefix = "";
+  const push = (t: string) => {
+    tokens.push(prefix + t);
+    prefix = "";
+  };
+  const flushWord = () => {
+    if (word) {
+      push(word);
+      word = "";
+    }
+  };
   for (const ch of paragraph) {
     if (ch === " " || ch === "\t") {
-      if (word) {
-        tokens.push(word);
-        word = "";
+      flushWord();
+      if (prefix) {
+        tokens.push(prefix);
+        prefix = "";
       }
       tokens.push(" ");
-    } else if (isWideChar(ch)) {
-      if (word) {
-        tokens.push(word);
-        word = "";
+    } else if (NO_LINE_START.has(ch)) {
+      if (
+        word ||
+        prefix ||
+        !tokens.length ||
+        tokens[tokens.length - 1] === " "
+      ) {
+        word += ch;
+      } else {
+        tokens[tokens.length - 1] += ch;
       }
-      tokens.push(ch);
+    } else if (NO_LINE_END.has(ch)) {
+      flushWord();
+      prefix += ch;
+    } else if (isWideChar(ch)) {
+      flushWord();
+      push(ch);
     } else {
       word += ch;
     }
   }
-  if (word) {
-    tokens.push(word);
+  flushWord();
+  if (prefix) {
+    tokens.push(prefix);
   }
   return tokens;
 };
 
-/** 一个词比一整行还宽（长网址、长单词）：按字硬断 */
+/**
+ * 一个词比一整行还宽（长网址、长单词）：按字硬断。
+ * 断点后面是不能放行首的标点（「CPU、」）时，把前一个字一起带到下一行。
+ */
 const breakWord = (
   word: string,
   maxWidth: number,
@@ -117,8 +152,19 @@ const breakWord = (
   let cur = "";
   for (const ch of word) {
     if (cur && textWidth(cur + ch, fontSize, font) > maxWidth) {
-      parts.push(cur);
-      cur = ch;
+      const chars = [...cur];
+      const carry = chars[chars.length - 1];
+      if (
+        NO_LINE_START.has(ch) &&
+        chars.length > 1 &&
+        textWidth(carry + ch, fontSize, font) <= maxWidth
+      ) {
+        parts.push(chars.slice(0, -1).join(""));
+        cur = carry + ch;
+      } else {
+        parts.push(cur);
+        cur = ch;
+      }
     } else {
       cur += ch;
     }
@@ -167,6 +213,21 @@ export const wrapText = (
   }
   return out;
 };
+
+/** 最长的不可断开的一段（英文单词连同后面的标点、单个汉字……）有多宽：比它窄就只能把词拆开 */
+export const longestWordWidth = (
+  text: string,
+  fontSize: number,
+  font: FontKey,
+) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .flatMap(tokenize)
+    .reduce(
+      (m, t) => (t === " " ? m : Math.max(m, textWidth(t, fontSize, font))),
+      0,
+    );
 
 /** 多行文字里最宽那一行的宽度 */
 export const maxLineWidth = (

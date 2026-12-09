@@ -1,0 +1,272 @@
+/**
+ * 第 5 项的跑分脚本：每个方案 × 每块测试白板跑一遍，算指标，写出截图要用的 json。
+ *
+ *   node --import ./scripts/phone-lab/ts-hook.mjs [--env-file=$HOME/.config/openlabs/ai_gateway.env] \
+ *     scripts/phone-lab/run.ts [--schemes base,R,J1,J2,L,E] [--boards B1,B2,B3,B4] [--out 目录] \
+ *     [--cache 目录 | --no-cache] [--offline] [--chat-model 模型]
+ *
+ * - 密钥只从环境变量 AI_GATEWAY_API_KEY 读（用 Node 的 --env-file 传进来，不打印）；没有就不给模型。
+ * - 模型的回答按请求内容缓存在 --cache（默认 ~/phone-lab/cache），同样的请求第二次不再花钱。
+ * - 每个组合跑两遍：第一遍的耗时算「首看」，第二遍（模型走缓存）算「缓存后」，两遍结果不同就记「不确定」。
+ * - --offline 模拟断网：模型客户端一律报错，看方案能不能自己退回。
+ * - 输出：<out>/<板>-<方案>.json（给 shoot.mjs 截图）、<out>/_results.json（全部指标），
+ *   终端打印一张按方案汇总的表。
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { TEST_BOARDS } from "../../board-core/fixtures.js";
+import { layoutBoard } from "../../board-core/layout.js";
+import { chatClient, jevClient } from "../../board-core/phone/ai.js";
+import { phoneMetrics } from "../../board-core/phone/check.js";
+import { PHONE_WIDTH } from "../../board-core/phone/types.js";
+
+import type { PlacedItem } from "../../board-core/types.js";
+import type {
+  AskStats,
+  Scheme,
+  SchemeContext,
+  SchemeResult,
+} from "../../board-core/phone/types.js";
+
+const ALL_SCHEMES = ["base", "R", "J1", "J2", "L", "E"];
+export const DEFAULT_CHAT_MODEL = "anthropic/claude-haiku-5.5";
+
+const args = process.argv.slice(2);
+const opt = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const flag = (name: string) => args.includes(`--${name}`);
+const list = (name: string, all: string[]) =>
+  opt(name)?.split(",").filter(Boolean) ?? all;
+
+const schemes = list("schemes", ALL_SCHEMES);
+const boards = list("boards", Object.keys(TEST_BOARDS));
+const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+const out = path.resolve(
+  opt("out") ?? path.join(os.homedir(), "phone-lab", "out", stamp),
+);
+const cacheDir = flag("no-cache")
+  ? null
+  : path.resolve(opt("cache") ?? path.join(os.homedir(), "phone-lab", "cache"));
+const offline = flag("offline");
+const chatModel =
+  opt("chat-model") ?? process.env.PHONE_CHAT_MODEL ?? DEFAULT_CHAT_MODEL;
+const key = process.env.AI_GATEWAY_API_KEY;
+
+for (const b of boards) {
+  if (!TEST_BOARDS[b]) {
+    throw new Error(`没有这块测试白板：${b}`);
+  }
+}
+
+// ---------------------------------------------------------------- 模型：缓存 + 记账
+let ledger: AskStats[] = [];
+
+const cached = <A extends unknown[], R extends { stats: AskStats }>(
+  tag: string,
+  fn: (...a: A) => Promise<R>,
+) => {
+  return async (...a: A): Promise<R> => {
+    const name = createHash("sha256")
+      .update(JSON.stringify([tag, ...a]))
+      .digest("hex")
+      .slice(0, 32);
+    const file = cacheDir ? path.join(cacheDir, `${name}.json`) : null;
+    if (file && existsSync(file)) {
+      const t0 = performance.now();
+      const hit = JSON.parse(readFileSync(file, "utf8")) as R;
+      const stats = {
+        ...hit.stats,
+        cached: true,
+        ms: Math.round(performance.now() - t0),
+      };
+      ledger.push(stats);
+      return { ...hit, stats };
+    }
+    const res = await fn(...a);
+    if (file) {
+      mkdirSync(cacheDir!, { recursive: true });
+      writeFileSync(file, JSON.stringify(res));
+    }
+    ledger.push(res.stats);
+    return res;
+  };
+};
+
+const down = async (): Promise<never> => {
+  throw new Error("离线：模型接口连不上");
+};
+
+const ctx: SchemeContext = { width: PHONE_WIDTH };
+if (offline) {
+  ctx.jev = down;
+  ctx.chat = down;
+} else if (key) {
+  ctx.jev = cached("jev", jevClient({ key }));
+  ctx.chat = cached(`chat:${chatModel}`, chatClient({ key, model: chatModel }));
+}
+
+// ---------------------------------------------------------------- 跑
+const load = async (name: string): Promise<Scheme> => {
+  const mod =
+    name === "base"
+      ? await import("../../board-core/phone/baseline.js")
+      : await import(`../../board-core/phone/schemes/${name}.js`);
+  return mod.run as Scheme;
+};
+
+interface Row {
+  scheme: string;
+  board: string;
+  error?: string;
+  hard: number;
+  byKind: Record<string, number>;
+  issues: unknown[];
+  minFont: number;
+  screens: number;
+  orderViolations: number;
+  bends: number;
+  crossings: number;
+  brokenWords: number;
+  avgJump: number;
+  noteGap: number | null;
+  refs: number;
+  drawn: number;
+  /** 第一遍耗时（含模型请求，除非缓存里已经有） */
+  ms: number;
+  /** 第二遍耗时（模型走缓存） */
+  msCached: number;
+  calls: number;
+  callsFromCache: number;
+  inputTokens: number;
+  outputTokens: number;
+  cost: number;
+  deterministic: boolean;
+  warnings: string[];
+  notes: string[];
+}
+
+const runOnce = async (scheme: Scheme, desktop: PlacedItem[]) => {
+  ledger = [];
+  const t0 = performance.now();
+  let res: SchemeResult;
+  let error: string | undefined;
+  try {
+    res = await scheme(structuredClone(desktop), ctx);
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+    res = { items: [] };
+  }
+  return {
+    res,
+    error,
+    ms: Math.round(performance.now() - t0),
+    asks: ledger,
+  };
+};
+
+mkdirSync(out, { recursive: true });
+const rows: Row[] = [];
+for (const name of schemes) {
+  const scheme = await load(name);
+  for (const board of boards) {
+    const desktop = layoutBoard(TEST_BOARDS[board], "document");
+    const first = await runOnce(scheme, desktop);
+    const second = await runOnce(scheme, desktop);
+    const m = phoneMetrics(desktop, first.res.items);
+    const sum = (k: "inputTokens" | "outputTokens" | "cost") =>
+      first.asks.reduce((s, a) => s + (a[k] ?? 0), 0);
+    rows.push({
+      scheme: name,
+      board,
+      error: first.error,
+      hard: first.error ? 1 : m.hard,
+      byKind: m.byKind as Record<string, number>,
+      issues: m.issues,
+      minFont: m.minFont,
+      screens: m.screens,
+      orderViolations: m.orderViolations,
+      bends: m.bends,
+      crossings: m.crossings,
+      brokenWords: m.brokenWords,
+      avgJump: m.avgJump,
+      noteGap: m.noteGap,
+      refs: m.refs,
+      drawn: m.drawn,
+      ms: first.ms,
+      msCached: second.ms,
+      calls: first.asks.length,
+      callsFromCache: first.asks.filter((a) => a.cached).length,
+      inputTokens: sum("inputTokens"),
+      outputTokens: sum("outputTokens"),
+      cost: sum("cost"),
+      deterministic:
+        JSON.stringify(first.res.items) === JSON.stringify(second.res.items),
+      warnings: first.res.warnings ?? [],
+      notes: first.res.notes ?? [],
+    });
+    writeFileSync(
+      path.join(out, `${board}-${name}.json`),
+      JSON.stringify({ board, scheme: name, items: first.res.items }),
+    );
+  }
+}
+writeFileSync(
+  path.join(out, "_results.json"),
+  JSON.stringify(
+    {
+      at: new Date().toISOString(),
+      offline,
+      model:
+        key && !offline ? { jev: "typesafe-ai/jev", chat: chatModel } : null,
+      rows,
+    },
+    null,
+    2,
+  ),
+);
+
+// ---------------------------------------------------------------- 汇总表
+const fmt = (v: number, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "-");
+const lines = [
+  "| 方案 | 硬伤 | 最小字号 | 总屏数 | 顺序违反 | 拐弯 | 交叉 | 拆词 | 编号引用 | 首看 ms（最大） | 缓存后 ms（最大） | 模型调用 | 费用 $ | 确定 | 退让 |",
+  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+];
+for (const name of schemes) {
+  const rs = rows.filter((r) => r.scheme === name);
+  const total = (k: keyof Row) =>
+    rs.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+  lines.push(
+    `| ${name} | ${total("hard")} | ${Math.min(
+      ...rs.map((r) => r.minFont),
+    )} | ${fmt(total("screens"), 2)} | ${total("orderViolations")} | ${total(
+      "bends",
+    )} | ${total("crossings")} | ${total("brokenWords")} | ${total(
+      "refs",
+    )} | ${Math.max(...rs.map((r) => r.ms))} | ${Math.max(
+      ...rs.map((r) => r.msCached),
+    )} | ${total("calls")} | ${fmt(total("cost"), 4)} | ${
+      rs.every((r) => r.deterministic) ? "是" : "否"
+    } | ${rs.reduce((s, r) => s + r.warnings.length, 0)} |`,
+  );
+}
+const errors = rows.filter((r) => r.error);
+process.stdout.write(
+  `${lines.join("\n")}\n\n${
+    errors.length
+      ? `出错：\n${errors
+          .map((r) => `- ${r.scheme}/${r.board}：${r.error}`)
+          .join("\n")}\n\n`
+      : ""
+  }板数：${boards.join("、")}；${
+    offline
+      ? "离线模式"
+      : key
+      ? `模型：Jev + ${chatModel}`
+      : "没有密钥（不调模型）"
+  }\n结果：${out}\n截图：node scripts/phone-lab/shoot.mjs ${out}\n`,
+);
