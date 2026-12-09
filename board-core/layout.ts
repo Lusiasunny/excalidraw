@@ -126,6 +126,7 @@ export const sizeNode = (
         inner,
         fontSize,
         font,
+        true,
       );
       return {
         item,

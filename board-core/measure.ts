@@ -84,8 +84,11 @@ const NO_LINE_START = new Set([..."。，、；：！？）」』】》〉…%�
 /** 不能出现在行尾的全角开括号、开引号：和后一个字连在一起 */
 const NO_LINE_END = new Set([..."（「『【《〈“‘"]);
 
+/** 一串连着的空格 / 制表符（tokenize 把连续的空白合成一块） */
+const isSpaceToken = (t: string) => /^[ \t]+$/.test(t);
+
 /**
- * 把一段话切成可以断行的小块：空格、一个中日韩字、或一串连着的其他字符（英文单词、网址）。
+ * 把一段话切成可以断行的小块：一串空白、一个中日韩字、或一串连着的其他字符（英文单词、网址）。
  * 句号、逗号、闭括号这类标点跟着前一块走，开括号跟着后一块走，所以不会出现以「。」开头的行。
  */
 const tokenize = (paragraph: string): string[] => {
@@ -109,13 +112,17 @@ const tokenize = (paragraph: string): string[] => {
         tokens.push(prefix);
         prefix = "";
       }
-      tokens.push(" ");
+      if (tokens.length && isSpaceToken(tokens[tokens.length - 1])) {
+        tokens[tokens.length - 1] += ch;
+      } else {
+        tokens.push(ch);
+      }
     } else if (NO_LINE_START.has(ch)) {
       if (
         word ||
         prefix ||
         !tokens.length ||
-        tokens[tokens.length - 1] === " "
+        isSpaceToken(tokens[tokens.length - 1])
       ) {
         word += ch;
       } else {
@@ -175,24 +182,36 @@ const breakWord = (
   return parts;
 };
 
-/** 按最大宽度折行；保留原文里的换行。返回的每一行宽度都不超过 maxWidth */
+/**
+ * 按最大宽度折行；保留原文里的换行。返回的每一行宽度都不超过 maxWidth（行首缩进本身比一行还宽时除外）。
+ *
+ * 普通文字：连续的空白当一个空格，行首行尾的空白去掉。
+ * keepSpaces（代码）：空白原样保留——每段开头的缩进、中间的连续空格都不动，只有折行处的空白去掉；
+ * 缩进加第一个词放不下时，连缩进一起按字硬断，缩进仍在行首。
+ */
 export const wrapText = (
   text: string,
   maxWidth: number,
   fontSize: number,
   font: FontKey,
+  keepSpaces = false,
 ): string[] => {
   const out: string[] = [];
   for (const paragraph of text.replace(/\r\n?/g, "\n").split("\n")) {
     let line = "";
-    let pendingSpace = false;
+    /** 下一块前面要补的空白 */
+    let space = "";
+    /** 还没放下任何字：这一段开头的空白就是代码的缩进 */
+    let fresh = true;
     for (const token of tokenize(paragraph)) {
-      if (token === " ") {
-        pendingSpace = line.length > 0;
+      if (isSpaceToken(token)) {
+        space = keepSpaces ? (line || fresh ? token : "") : line ? " " : "";
         continue;
       }
-      const candidate = line + (pendingSpace ? " " : "") + token;
-      pendingSpace = false;
+      const candidate = line + space + token;
+      const indented = keepSpaces && fresh;
+      space = "";
+      fresh = false;
       if (textWidth(candidate, fontSize, font) <= maxWidth) {
         line = candidate;
         continue;
@@ -201,10 +220,11 @@ export const wrapText = (
         out.push(line);
         line = "";
       }
-      if (textWidth(token, fontSize, font) <= maxWidth) {
-        line = token;
+      const start = indented ? candidate : token;
+      if (textWidth(start, fontSize, font) <= maxWidth) {
+        line = start;
       } else {
-        const parts = breakWord(token, maxWidth, fontSize, font);
+        const parts = breakWord(start, maxWidth, fontSize, font);
         out.push(...parts.slice(0, -1));
         line = parts[parts.length - 1] ?? "";
       }
@@ -225,7 +245,8 @@ export const longestWordWidth = (
     .split("\n")
     .flatMap(tokenize)
     .reduce(
-      (m, t) => (t === " " ? m : Math.max(m, textWidth(t, fontSize, font))),
+      (m, t) =>
+        isSpaceToken(t) ? m : Math.max(m, textWidth(t, fontSize, font)),
       0,
     );
 

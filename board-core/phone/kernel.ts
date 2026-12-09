@@ -211,6 +211,7 @@ export const measureCell = (
         cellW - 2 * PAD,
         fontSize,
         font,
+        item.type === "code",
       );
       return {
         lines,

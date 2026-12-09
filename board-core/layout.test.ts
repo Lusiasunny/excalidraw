@@ -22,6 +22,34 @@ describe("measure", () => {
   it("keeps explicit line breaks", () => {
     expect(wrapText("a\nb", 500, 20, "excalifont")).toEqual(["a", "b"]);
   });
+
+  it("collapses spaces in prose but keeps indentation and runs of spaces in code", () => {
+    const src = "def f():\n    x  =  1\n\n        return x";
+    expect(wrapText(src, 1000, 16, "excalifont")).toEqual([
+      "def f():",
+      "x = 1",
+      "",
+      "return x",
+    ]);
+    expect(wrapText(src, 1000, 16, "code", true)).toEqual([
+      "def f():",
+      "    x  =  1",
+      "",
+      "        return x",
+    ]);
+  });
+
+  it("wraps long code lines without losing the indent or exceeding the width", () => {
+    const line = "        result = compute(alpha, beta, gamma, delta)";
+    for (const max of [120, 200, 320]) {
+      const lines = wrapText(line, max, 16, "code", true);
+      expect(lines[0].startsWith("        ")).toBe(true);
+      for (const l of lines) {
+        expect(textWidth(l, 16, "code")).toBeLessThanOrEqual(max + 0.01);
+      }
+      expect(lines.join("").replace(/\s/g, "")).toBe(line.replace(/\s/g, ""));
+    }
+  });
 });
 
 describe("layoutBoard", () => {
