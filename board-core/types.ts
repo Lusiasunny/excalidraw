@@ -82,6 +82,17 @@ export interface BoardState {
   /** 下一个条目的写入序号 */
   nextSeq: number;
   items: PlacedItem[];
+  /**
+   * 第 7 项：板上用到的自定义字体（只在 GET /api/board 的响应里有，不存进白板）。
+   * 字体名 → 编号（Excalidraw 的 fontFamily）、最新版本、下载地址。
+   */
+  fonts?: Record<string, BoardFont>;
+}
+
+export interface BoardFont {
+  id: number;
+  version: number;
+  url: string;
 }
 
 export const isNode = (item: { type: ItemType }) => item.type !== "arrow";

@@ -9,6 +9,8 @@
  *   2. 字体加载完（document.fonts 的 loadingdone）再画一次，文字尺寸按真字体重算；
  *   3. 白板是空的就不移动视口（对空内容做缩放会放大到 3000%）；有内容时只在第一次
  *      把视口移过去，并且最多缩到 100%（scale-down），不打扰之后的浏览。
+ * - 第 7 项：响应里的 fonts（板上用到的自定义字体）交给 boardFonts 加载；先按已有字体画出来，
+ *   新字体（或新版本）加载好后再重画一次，板上的字换成新字形。
  * - 已知限制：在画布上拖动 mcp_ 元素，下一次服务器改版会被覆盖（单向同步，作业不要求回写）。
  */
 import {
@@ -19,6 +21,8 @@ import {
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
 import { MCP_PREFIX, toSkeletons } from "../../board-core/skeleton";
+
+import { syncBoardFonts } from "./boardFonts";
 
 import type { BoardState, PlacedItem } from "../../board-core/types";
 
@@ -69,6 +73,8 @@ export class BoardSync {
   private lastActivity = Date.now();
   private movedViewport = false;
   private failures = 0;
+  /** 已经加载好的自定义字体：名字 → Excalidraw 字体编号 */
+  private fontIds: Record<string, number> = {};
 
   constructor(private api: ExcalidrawImperativeAPI, readonly boardId: string) {}
 
@@ -186,8 +192,17 @@ export class BoardSync {
       if (this.ready) {
         this.apply(board);
       }
+      void this.loadFonts(board);
     } catch {
       this.failures++;
+    }
+  }
+
+  private async loadFonts(board: BoardState) {
+    const { ids, changed } = await syncBoardFonts(board.fonts);
+    this.fontIds = ids;
+    if (changed && this.ready && this.board === board) {
+      this.apply(board);
     }
   }
 
@@ -195,7 +210,9 @@ export class BoardSync {
     if (this.api.isDestroyed) {
       return;
     }
-    const skeletons = toSkeletons(board.items) as unknown as Skeletons;
+    const skeletons = toSkeletons(board.items, {
+      fontIds: this.fontIds,
+    }) as unknown as Skeletons;
     const fresh = convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });

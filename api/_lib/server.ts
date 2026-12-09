@@ -25,10 +25,18 @@ import {
   editorSetup,
   machineStatus,
 } from "./code-tools.js";
+import {
+  FONT_NAME,
+  MAX_FONT_BYTES,
+  describeFonts,
+  publishFont,
+  redisFontStore,
+} from "./fonts.js";
 import { withHooks } from "./hooks.js";
 import { emptyBoard, redisStore } from "./store.js";
 
 import type { WriteReport } from "./board-ops.js";
+import type { FontStore } from "./fonts.js";
 import type { RunRecord, Store } from "./store.js";
 import type {
   McpServer,
@@ -42,7 +50,8 @@ export const SERVER_INFO = { name: "excalidraw-board", version: "1.0.0" };
 export const SERVER_INSTRUCTIONS = `这是一块 Excalidraw 白板和一台云端机器（带 VS Code）。
 - 白板：只写「有类型的条目」，位置由服务器排版，不要给坐标。每个工具都要给 boardId（例如 main）。
   同一个 id 再写一次就是修改。箭头 from/to 填条目 id；便签 note 用 near 指向它解释的条目。
-- 代码：code_write 写进 ~/project 并在 VS Code 里打开；code_run 在 VS Code 的终端里运行并返回输出。`;
+- 代码：code_write 写进 ~/project 并在 VS Code 里打开；code_run 在 VS Code 的终端里运行并返回输出。
+- 字体：font_list 看已上线的自定义字体；font_publish 发布新版本（拿一次性上传地址）；条目的 style.font 写字体名就用它。`;
 
 const boardId = z
   .string()
@@ -141,11 +150,16 @@ export const countRuns = (runs: RunRecord[]) => {
 
 export interface BoardServerOptions {
   store?: Store;
+  fontStore?: FontStore;
   /** 进程内连接（对话框）直接给客户端名；HTTP 连接从密钥认出 */
   client?: string;
+  /** 拼上传地址用的站点地址；HTTP 连接从请求里取，进程内连接用这个或 PUBLIC_ORIGIN */
+  origin?: string;
 }
 
-type Ctx = { http?: { authInfo?: { clientId?: string } } };
+type Ctx = {
+  http?: { authInfo?: { clientId?: string }; req?: Request };
+};
 
 /**
  * 对外公布完整的参数 JSON Schema（模型照着填），但 SDK 那层不拦：真正的检查在 withHooks 里做，
@@ -173,6 +187,15 @@ export const registerBoardTools = (
   opts: BoardServerOptions = {},
 ) => {
   const store = opts.store ?? redisStore;
+  const fontStore = opts.fontStore ?? redisFontStore;
+  const originOf = (ctx: Ctx) => {
+    const req = ctx?.http?.req;
+    if (req) {
+      return new URL(req.url).origin;
+    }
+    const env = process.env.PUBLIC_ORIGIN;
+    return (opts.origin ?? env ?? "").replace(/\/$/, "");
+  };
   const deps = {
     store,
     clientOf: (ctx: Ctx) =>
@@ -182,7 +205,7 @@ export const registerBoardTools = (
   const define = <S extends z.ZodObject>(
     name: string,
     config: { description: string; schema: S; annotations?: ToolAnnotations },
-    handler: (args: z.infer<S>) => Promise<unknown>,
+    handler: (args: z.infer<S>, ctx: Ctx) => Promise<unknown>,
   ) =>
     server.registerTool(
       name,
@@ -191,7 +214,9 @@ export const registerBoardTools = (
         inputSchema: advertised(config.schema),
         annotations: config.annotations,
       },
-      withHooks(name, deps, config.schema, (args, _ctx: Ctx) => handler(args)),
+      withHooks(name, deps, config.schema, (args, ctx: Ctx) =>
+        handler(args, ctx),
+      ),
     );
 
   const summary = (board: BoardState) => ({
@@ -385,6 +410,65 @@ export const registerBoardTools = (
       annotations: { readOnlyHint: true },
     },
     machineStatus,
+  );
+
+  // ------------------------------------------------------------ 字体（第 7 项）
+
+  define(
+    "font_list",
+    {
+      description:
+        "已上线的自定义字体：名字、编号（Excalidraw 的 fontFamily，第一次发布时分配，之后不变）、" +
+        "各版本（大小、sha256、上线时间、下载地址），新的在前。发布前先查这里，以服务器为准",
+      schema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => ({ fonts: describeFonts(await fontStore.list()) }),
+  );
+
+  define(
+    "font_publish",
+    {
+      description:
+        "发布字体的一个版本。这个版本已经上线就直接返回 already_published，什么也不做；" +
+        '否则返回一个 10 分钟内有效、只能用一次的上传地址，用 curl -fsS -X PUT --data-binary @文件 "地址" 上传' +
+        "（≤ 1 MB，woff2 / woff / otf / ttf，大小和 sha256 要和这里填的一致）。" +
+        "上线后，白板条目的 style.font 写这个字体名就会用它显示",
+      schema: z.object({
+        family: z
+          .string()
+          .regex(
+            FONT_NAME,
+            "字母开头，只用字母、数字、空格、_、-，最多 32 个字符",
+          )
+          .describe("字体名，例如 Sprout"),
+        version: z
+          .number()
+          .int()
+          .min(1)
+          .max(1_000_000)
+          .describe("版本号，正整数，要比已上线的最新版本大"),
+        size: z
+          .number()
+          .int()
+          .min(12)
+          .max(MAX_FONT_BYTES)
+          .describe("文件字节数"),
+        sha256: z
+          .string()
+          .regex(/^[0-9a-fA-F]{64}$/, "64 位十六进制")
+          .describe("文件的 sha256（shasum -a 256 文件）"),
+      }),
+    },
+    async (args, ctx) => {
+      const origin = originOf(ctx);
+      if (!origin) {
+        throw new Error(
+          "服务器不知道自己的地址，没法给上传地址（PUBLIC_ORIGIN）",
+        );
+      }
+      return publishFont(fontStore, args, origin);
+    },
   );
 
   // ------------------------------------------------------------ 记录

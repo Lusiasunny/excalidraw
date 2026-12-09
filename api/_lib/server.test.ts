@@ -66,6 +66,8 @@ describe("board tools", () => {
         "code_run_status",
         "code_write",
         "editor_setup",
+        "font_list",
+        "font_publish",
         "machine_status",
         "runs_recent",
       ].sort(),

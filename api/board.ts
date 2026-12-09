@@ -2,10 +2,12 @@
  * GET /api/board?id=main&since=<版本号> — 浏览器轮询白板。
  *
  * - 版本号没变：204（只读 1 条 Redis 命令）；
- * - 变了：200 { id, version, mode, items }，items 是排好版的条目，浏览器自己转成 Excalidraw 元素。
+ * - 变了：200 { id, version, mode, items, fonts }，items 是排好版的条目，浏览器自己转成 Excalidraw 元素；
+ *   fonts 是板上用到的自定义字体（第 7 项）的编号和最新版本地址，浏览器据此加载字体。
  *
  * 只读、不带密钥：白板内容本来就显示在公开页面上；写入只能走 /api/mcp（要密钥）或对话框（要口令）。
  */
+import { fontsForBoard, redisFontStore } from "./_lib/fonts.js";
 import { redisStore } from "./_lib/store.js";
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -27,7 +29,9 @@ export async function GET(request: Request) {
       return new Response(null, { status: 204, headers: NO_STORE });
     }
     const board = await redisStore.readBoard(id);
-    return Response.json(board, { headers: NO_STORE });
+    // 字体信息查不到不影响看白板：字用默认字体先显示
+    const fonts = await fontsForBoard(board, redisFontStore).catch(() => ({}));
+    return Response.json({ ...board, fonts }, { headers: NO_STORE });
   } catch (error) {
     console.error(
       "[board] read failed:",
