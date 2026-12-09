@@ -1,0 +1,61 @@
+# 夜间日报：每天北京时间 23:00 统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库。
+# 数字全由 scripts/nightly-report.mjs 算好，模型只负责写成几段话（见脚本开头的说明）。
+# 只改 reports/ 的提交不会触发 Vercel 重新部署（vercel.json 的 ignoreCommand）。
+#
+# 要配的 Secrets：MCP_URL（…/api/mcp）、MCP_KEY（MCP_KEYS 里 actions 那把），再加模型的钥匙二选一：
+# - 走 AI Gateway：Secret AI_GATEWAY_API_KEY；
+# - 走别家 OpenAI 兼容服务：Variable MODEL_BASE_URL、REPORT_MODEL，Secret MODEL_API_KEY
+#   （设了 MODEL_BASE_URL 就只用 MODEL_API_KEY，AI Gateway 的钥匙不会发给别家）。
+name: Nightly report
+
+on:
+  schedule:
+    - cron: "0 15 * * *" # UTC 15:00 = 北京时间 23:00；GitHub 的定时任务常晚几分钟
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # 仓库 97 MB：只取脚本和报告两个目录，不装依赖
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            reports
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Write report
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+          MCP_KEY: ${{ secrets.MCP_KEY }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          REPORT_MODEL: ${{ vars.REPORT_MODEL }}
+        run: node scripts/nightly-report.mjs
+
+      - name: Commit report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports
+          if git diff --cached --quiet; then
+            echo "报告没有变化，不提交"
+            exit 0
+          fi
+          git commit -m "日报 $(TZ=Asia/Shanghai date +%F)"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
