@@ -1,5 +1,6 @@
 /**
- * 对话框背后的 agent：模型（经 Vercel AI Gateway）+ 进程内连接的白板 MCP 服务器。
+ * 对话框背后的 agent：模型（默认经 Vercel AI Gateway，也可以换成任何 OpenAI 兼容的服务，见 modelConfig）
+ * + 进程内连接的白板 MCP 服务器。
  *
  * - 工具、参数检查、hooks 和 /api/mcp 完全是同一份（registerBoardTools），客户端名记为 dialog。
  * - 省轮次：白板摘要直接放进提示词（不用先 board_read）；board_write 写完服务器自动排版
@@ -17,7 +18,7 @@ import { redisStore } from "./store.js";
 import type { Store } from "./store.js";
 import type { ChatEvent } from "../../board-core/types.js";
 
-const GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
+export const GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
 export const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
 export const MAX_STEPS = 12;
 const TOOL_RESULT_CHARS = 6000;
@@ -87,14 +88,14 @@ export const connectBoard = async (store: Store) => {
 
 const gatewayError = (status: number, body: string) => {
   if (status === 401) {
-    return new GatewayError(status, "服务器连不上 AI Gateway（认证失败）");
+    return new GatewayError(status, "服务器连不上模型服务（认证失败）");
   }
   if (status === 402 || status === 403) {
     return new GatewayError(
       status,
       /customer_verification|credit card|verification/i.test(body)
         ? "AI Gateway 的免费额度还没解锁（Vercel 团队需要先绑定银行卡）"
-        : "AI Gateway 额度不足或没有权限",
+        : "模型服务额度不足或没有权限",
     );
   }
   if (status === 429) {
@@ -103,11 +104,39 @@ const gatewayError = (status: number, body: string) => {
   return new GatewayError(status, `模型服务暂时不可用（${status}）`);
 };
 
+/**
+ * 用哪个模型服务（都是 OpenAI 兼容的 /chat/completions）：
+ * - 默认 Vercel AI Gateway：部署后用 OIDC 令牌，本地用 AI_GATEWAY_API_KEY；
+ * - 配了 MODEL_BASE_URL（例如 https://open.bigmodel.cn/api/paas/v4）就改用它，密钥必须放 MODEL_API_KEY。
+ *   只配了地址没配密钥返回 null（不开放），绝不把 Vercel 的 OIDC 令牌发给别家。
+ */
+export const modelConfig = (
+  env: Record<string, string | undefined>,
+  oidc: () => Promise<string>,
+): { url: string; token: () => Promise<string> } | null => {
+  const base = env.MODEL_BASE_URL?.trim();
+  if (base) {
+    const key = env.MODEL_API_KEY?.trim();
+    return key
+      ? {
+          url: `${base.replace(/\/+$/, "")}/chat/completions`,
+          token: async () => key,
+        }
+      : null;
+  }
+  return {
+    url: GATEWAY_URL,
+    token: async () => env.AI_GATEWAY_API_KEY || (await oidc()),
+  };
+};
+
 export interface RunDialogOptions {
   boardId: string;
   messages: ChatMessage[];
   emit: (e: AgentEvent) => void;
-  /** AI Gateway 的认证：本地用 API key，部署后用 Vercel OIDC */
+  /** 模型服务的 /chat/completions 地址，默认 AI Gateway */
+  url?: string;
+  /** 模型服务的认证（见 modelConfig） */
   token: () => Promise<string>;
   deadline: number;
   model?: string;
@@ -151,7 +180,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
         });
         break;
       }
-      const res = await doFetch(GATEWAY_URL, {
+      const res = await doFetch(opts.url ?? GATEWAY_URL, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${await opts.token()}`,

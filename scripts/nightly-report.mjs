@@ -11,6 +11,7 @@
  *
  * 不依赖任何包：Actions 上不装依赖，97 MB 的仓库只取 scripts/ 和 reports/。
  * 环境变量：MCP_URL、MCP_KEY（必填）；AI_GATEWAY_API_KEY、REPORT_MODEL、REPORT_DIR、REPORT_NOW（可选）。
+ * 模型默认走 AI Gateway（AI_GATEWAY_API_KEY）；配了 MODEL_BASE_URL 就改用那个 OpenAI 兼容的服务，密钥 MODEL_API_KEY。
  * 不打印任何钥匙。
  */
 
@@ -269,12 +270,28 @@ const SYSTEM_PROMPT = `你是一个白板 MCP 服务的值班员，要写当天�
 写 2～3 段中文纯文本，不用 Markdown（不要 **、#、列表符号），总共不超过 250 字。
 第一段说总体用量和结果；有失败或被拦的调用时，第二段说主要原因；最后一句说云端机器的用量（如果有）。`;
 
+/** 用哪个模型服务：默认 AI Gateway；配了 MODEL_BASE_URL 就用它，密钥只认 MODEL_API_KEY */
+export const modelEndpoint = (env) => {
+  const base = (env.MODEL_BASE_URL || "").trim();
+  return base
+    ? {
+        url: `${base.replace(/\/+$/, "")}/chat/completions`,
+        key: (env.MODEL_API_KEY || "").trim(),
+        keyName: "MODEL_API_KEY",
+      }
+    : {
+        url: GATEWAY_URL,
+        key: env.AI_GATEWAY_API_KEY || "",
+        keyName: "AI_GATEWAY_API_KEY",
+      };
+};
+
 /** 让模型把数字写成几段话；任何问题都抛出，由调用方改用 plainSummary */
 export const modelSummary = async (
   facts,
-  { key, model = DEFAULT_MODEL, fetchImpl = fetch },
+  { url = GATEWAY_URL, key, model = DEFAULT_MODEL, fetchImpl = fetch },
 ) => {
-  const res = await fetchImpl(GATEWAY_URL, {
+  const res = await fetchImpl(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -436,13 +453,15 @@ export const run = async ({ env = process.env, fetchImpl = fetch } = {}) => {
   let summarySource = "程序生成（没有调用，不用模型）";
   if (facts.total > 0) {
     const model = env.REPORT_MODEL || DEFAULT_MODEL;
-    if (!env.AI_GATEWAY_API_KEY) {
-      summarySource = "程序生成（没有配置 AI_GATEWAY_API_KEY）";
-      warnings.push("没有配置 AI_GATEWAY_API_KEY，摘要改用程序生成");
+    const endpoint = modelEndpoint(env);
+    if (!endpoint.key) {
+      summarySource = `程序生成（没有配置 ${endpoint.keyName}）`;
+      warnings.push(`没有配置 ${endpoint.keyName}，摘要改用程序生成`);
     } else {
       try {
         const r = await modelSummary(facts, {
-          key: env.AI_GATEWAY_API_KEY,
+          url: endpoint.url,
+          key: endpoint.key,
           model,
           fetchImpl,
         });

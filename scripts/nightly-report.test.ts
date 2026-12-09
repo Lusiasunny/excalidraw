@@ -262,6 +262,28 @@ describe("nightly report", () => {
     expect(md).toContain("没取到：machine_status 报错：服务器内部错误");
   });
 
+  it("uses another OpenAI-compatible service when MODEL_BASE_URL is set", async () => {
+    const { modelEndpoint } = await import("./nightly-report.mjs");
+    expect(
+      modelEndpoint({
+        MODEL_BASE_URL: "https://open.bigmodel.cn/api/paas/v4/",
+        MODEL_API_KEY: "k",
+        AI_GATEWAY_API_KEY: "gw",
+      }),
+    ).toEqual({
+      url: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      key: "k",
+      keyName: "MODEL_API_KEY",
+    });
+    // 只配了地址：不会把 AI Gateway 的密钥发给别家
+    expect(
+      modelEndpoint({
+        MODEL_BASE_URL: "https://x.example/v1",
+        AI_GATEWAY_API_KEY: "gw",
+      }).key,
+    ).toBe("");
+  });
+
   it("fails loudly with a wrong MCP key", async () => {
     const t = await setup({ env: { MCP_KEY: "wrong-key-0123456789abcdef" } });
     dirs.push(t.dir);

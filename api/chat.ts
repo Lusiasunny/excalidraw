@@ -8,12 +8,18 @@
  * 信任边界相同）。两个都没配就不开放（503）。「同源检查不是锁」：不靠 Origin 判断，默认关门。
  * 口令不对 401，且不调用模型、不碰白板。
  *
- * 模型走 Vercel AI Gateway：部署后用 OIDC（不用存密钥），本地用 AI_GATEWAY_API_KEY。
+ * 模型默认走 Vercel AI Gateway：部署后用 OIDC（不用存密钥），本地用 AI_GATEWAY_API_KEY。
+ * 配了 MODEL_BASE_URL + MODEL_API_KEY 就改用那个 OpenAI 兼容的服务（见 modelConfig），模型名 CHAT_MODEL。
  */
 import { getVercelOidcToken } from "@vercel/oidc";
 import { z } from "zod";
 
-import { DEFAULT_MODEL, GatewayError, runDialog } from "./_lib/agent.js";
+import {
+  DEFAULT_MODEL,
+  GatewayError,
+  modelConfig,
+  runDialog,
+} from "./_lib/agent.js";
 import { sameSecret } from "./_lib/sandbox.js";
 
 import type { AgentEvent } from "./_lib/agent.js";
@@ -39,9 +45,6 @@ const bodySchema = z.object({
 const fail = (status: number, error: string, message: string) =>
   Response.json({ error, message }, { status, headers: NO_STORE });
 
-const gatewayToken = async () =>
-  process.env.AI_GATEWAY_API_KEY || (await getVercelOidcToken());
-
 export async function POST(request: Request) {
   const deadline = Date.now() + BUDGET_MS;
   const expected = process.env.CHAT_PASSWORD || process.env.VSCODE_ACCESS_KEY;
@@ -56,6 +59,14 @@ export async function POST(request: Request) {
   if (!password || !sameSecret(password, expected)) {
     return fail(401, "bad_password", "口令不对");
   }
+  const model = modelConfig(process.env, getVercelOidcToken);
+  if (!model) {
+    return fail(
+      503,
+      "model_not_configured",
+      "对话框的模型服务没配好（有 MODEL_BASE_URL 但没有 MODEL_API_KEY）",
+    );
+  }
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -68,7 +79,8 @@ export async function POST(request: Request) {
           boardId,
           messages,
           emit,
-          token: gatewayToken,
+          url: model.url,
+          token: model.token,
           deadline,
           model: process.env.CHAT_MODEL || DEFAULT_MODEL,
         });

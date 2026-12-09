@@ -2,7 +2,13 @@
  * 对话框：模型换成假的（按顺序返回预设回复），白板用内存存储。
  * 测口令（默认关门、不对 401）、工具循环、推送事件的顺序、纯文本回复、调用记录里的客户端名。
  */
-import { plainText, runDialog, systemPrompt } from "./agent.js";
+import {
+  GATEWAY_URL,
+  modelConfig,
+  plainText,
+  runDialog,
+  systemPrompt,
+} from "./agent.js";
 import { memoryStore } from "./store.js";
 
 import type { AgentEvent } from "./agent.js";
@@ -189,5 +195,65 @@ describe("/api/chat gatekeeping", () => {
       body: "{",
     });
     expect((await POST(bad)).status).toBe(400);
+  });
+
+  it("refuses to run when a model URL is set without its key", async () => {
+    process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
+    process.env.MODEL_BASE_URL = "https://models.example/v1";
+    try {
+      const { POST } = await import("../chat.js");
+      const res = await POST(body("the-right-access-key"));
+      expect(res.status).toBe(503);
+      expect((await res.json()).error).toBe("model_not_configured");
+    } finally {
+      delete process.env.MODEL_BASE_URL;
+    }
+  });
+});
+
+describe("modelConfig", () => {
+  const oidc = async () => "oidc-token";
+
+  it("defaults to AI Gateway with the API key, else the OIDC token", async () => {
+    const withKey = modelConfig({ AI_GATEWAY_API_KEY: "gw" }, oidc)!;
+    expect(withKey.url).toBe(GATEWAY_URL);
+    expect(await withKey.token()).toBe("gw");
+    expect(await modelConfig({}, oidc)!.token()).toBe("oidc-token");
+  });
+
+  it("uses another OpenAI-compatible service only with its own key, never the OIDC token", async () => {
+    const other = modelConfig(
+      {
+        MODEL_BASE_URL: "https://open.bigmodel.cn/api/paas/v4/",
+        MODEL_API_KEY: "k",
+      },
+      oidc,
+    )!;
+    expect(other.url).toBe(
+      "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    );
+    expect(await other.token()).toBe("k");
+    expect(
+      modelConfig({ MODEL_BASE_URL: "https://x.example/v1" }, oidc),
+    ).toBeNull();
+  });
+
+  it("sends the dialog to the configured URL", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: string) => {
+      urls.push(url);
+      return reply({ content: "好了" });
+    }) as unknown as typeof fetch;
+    await runDialog({
+      boardId: "b9",
+      messages: [{ role: "user", content: "hi" }],
+      emit: () => undefined,
+      url: "https://models.example/v1/chat/completions",
+      token: async () => "k",
+      deadline: Date.now() + 30_000,
+      store: memoryStore(),
+      fetchImpl: impl,
+    });
+    expect(urls).toEqual(["https://models.example/v1/chat/completions"]);
   });
 });
