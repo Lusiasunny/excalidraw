@@ -1,0 +1,221 @@
+/**
+ * 把服务器上的白板（agent 通过 MCP 写的条目）同步到画布上。
+ *
+ * - 轮询 GET /api/board?id=…&since=版本号：没变回 204。间隔自适应：最近 60 秒有动静（本地操作、
+ *   远端改动、对话框）1 秒，之后 3 秒，5 分钟没动静 10 秒；标签页不可见就停，回来马上拉一次。
+ * - 只替换 id 以 mcp_ 开头的元素，人手画的元素一个不动；不进撤销历史。
+ * - 作业里的时序坑：
+ *   1. 画布第一次 onChange 之前不 updateScene（初始数据还没载入，会被覆盖）；
+ *   2. 字体加载完（document.fonts 的 loadingdone）再画一次，文字尺寸按真字体重算；
+ *   3. 白板是空的就不移动视口（对空内容做缩放会放大到 3000%）；有内容时只在第一次
+ *      把视口移过去，并且最多缩到 100%（scale-down），不打扰之后的浏览。
+ * - 已知限制：在画布上拖动 mcp_ 元素，下一次服务器改版会被覆盖（单向同步，作业不要求回写）。
+ */
+import {
+  CaptureUpdateAction,
+  convertToExcalidrawElements,
+} from "@excalidraw/excalidraw";
+
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+
+import { MCP_PREFIX, toSkeletons } from "../../board-core/skeleton";
+
+import type { BoardState, PlacedItem } from "../../board-core/types";
+
+const FAST_MS = 1_000;
+const MEDIUM_MS = 3_000;
+const SLOW_MS = 10_000;
+const ACTIVE_WINDOW_MS = 60_000;
+const IDLE_AFTER_MS = 5 * 60_000;
+
+type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
+
+/** 白板条目占的范围（场景坐标 [x1, y1, x2, y2]），用来把视口移过去 */
+const boundsOf = (items: PlacedItem[]) => {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const it of items) {
+    if (it.points) {
+      for (const [x, y] of it.points) {
+        xs.push(x);
+        ys.push(y);
+      }
+    } else {
+      xs.push(it.x, it.x + it.w);
+      ys.push(it.y, it.y + it.h);
+    }
+  }
+  return [
+    Math.min(...xs),
+    Math.min(...ys),
+    Math.max(...xs),
+    Math.max(...ys),
+  ] as [number, number, number, number];
+};
+
+/** 地址里的 ?board=xxx，没有就用 main */
+export const boardIdFromUrl = () => {
+  const id = new URLSearchParams(window.location.search).get("board");
+  return id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "main";
+};
+
+export class BoardSync {
+  private version = -1;
+  private board: BoardState | null = null;
+  private ready = false;
+  private stopped = false;
+  private timer: number | undefined;
+  private inflight: Promise<void> | null = null;
+  private lastActivity = Date.now();
+  private movedViewport = false;
+  private failures = 0;
+
+  constructor(private api: ExcalidrawImperativeAPI, readonly boardId: string) {}
+
+  start() {
+    document.addEventListener("visibilitychange", this.onVisibility);
+    document.fonts?.addEventListener?.("loadingdone", this.onFontsLoaded);
+    this.schedule(0);
+  }
+
+  stop() {
+    this.stopped = true;
+    window.clearTimeout(this.timer);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    document.fonts?.removeEventListener?.("loadingdone", this.onFontsLoaded);
+  }
+
+  /** 画布第一次 onChange 之后调用：之前拉到的白板这时才画上去 */
+  markReady() {
+    if (this.ready) {
+      return;
+    }
+    this.ready = true;
+    if (this.board) {
+      this.apply(this.board);
+    }
+  }
+
+  /** 用户在动（画、拖、缩放）：回到 1 秒一次 */
+  noteActivity() {
+    const wasSlow = this.interval() > FAST_MS;
+    this.lastActivity = Date.now();
+    if (wasSlow) {
+      this.schedule(0);
+    }
+  }
+
+  /** 马上拉一次（对话框写完白板时调用） */
+  pullNow() {
+    this.lastActivity = Date.now();
+    return this.poll();
+  }
+
+  private interval() {
+    const idle = Date.now() - this.lastActivity;
+    const base =
+      idle < ACTIVE_WINDOW_MS
+        ? FAST_MS
+        : idle < IDLE_AFTER_MS
+        ? MEDIUM_MS
+        : SLOW_MS;
+    // 连不上时退避，最多 30 秒
+    return this.failures
+      ? Math.min(30_000, base * 2 ** Math.min(this.failures, 5))
+      : base;
+  }
+
+  private schedule(ms: number) {
+    window.clearTimeout(this.timer);
+    if (this.stopped || document.hidden) {
+      return;
+    }
+    this.timer = window.setTimeout(async () => {
+      await this.poll();
+      this.schedule(this.interval());
+    }, ms);
+  }
+
+  private onVisibility = () => {
+    if (!document.hidden) {
+      this.lastActivity = Date.now();
+      this.schedule(0);
+    } else {
+      window.clearTimeout(this.timer);
+    }
+  };
+
+  private onFontsLoaded = () => {
+    if (this.board && this.ready) {
+      this.apply(this.board);
+    }
+  };
+
+  private poll() {
+    if (!this.inflight) {
+      this.inflight = this.fetchBoard().finally(() => {
+        this.inflight = null;
+      });
+    }
+    return this.inflight;
+  }
+
+  private async fetchBoard() {
+    try {
+      const res = await fetch(
+        `/api/board?id=${encodeURIComponent(this.boardId)}&since=${
+          this.version
+        }`,
+        { cache: "no-store" },
+      );
+      if (res.status === 204) {
+        this.failures = 0;
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(String(res.status));
+      }
+      const board = (await res.json()) as BoardState;
+      this.failures = 0;
+      if (board.version === this.version) {
+        return;
+      }
+      this.version = board.version;
+      this.board = board;
+      this.lastActivity = Date.now();
+      if (this.ready) {
+        this.apply(board);
+      }
+    } catch {
+      this.failures++;
+    }
+  }
+
+  private apply(board: BoardState) {
+    if (this.api.isDestroyed) {
+      return;
+    }
+    const skeletons = toSkeletons(board.items) as unknown as Skeletons;
+    const fresh = convertToExcalidrawElements(skeletons, {
+      regenerateIds: false,
+    });
+    const others = this.api
+      .getSceneElementsIncludingDeleted()
+      .filter((el) => !el.id.startsWith(MCP_PREFIX));
+    this.api.updateScene({
+      elements: [...others, ...fresh],
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    if (!this.movedViewport && fresh.length) {
+      this.movedViewport = true;
+      const humanDrawn = others.some((el) => !el.isDeleted);
+      if (!humanDrawn) {
+        this.api.setViewport({
+          target: boundsOf(board.items),
+          fit: "scale-down",
+          animation: false,
+        });
+      }
+    }
+  }
+}

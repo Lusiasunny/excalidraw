@@ -54,7 +54,7 @@ export const onAccessKeyChange = (listener: () => void) => {
   };
 };
 
-const clearAccessKey = () => {
+export const clearAccessKey = () => {
   try {
     localStorage.removeItem(ACCESS_KEY_STORAGE_KEY);
   } catch {

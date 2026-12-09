@@ -96,5 +96,13 @@
   },
   "resolutions": {
     "strip-ansi": "6.0.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@upstash/redis": "1.41.1",
+    "@vercel/oidc": "5.0.2",
+    "mcp-handler": "2.5.0",
+    "zod": "4.6.7"
   }
 }

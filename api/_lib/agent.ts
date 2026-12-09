@@ -1,0 +1,257 @@
+/**
+ * 对话框背后的 agent：模型（经 Vercel AI Gateway）+ 进程内连接的白板 MCP 服务器。
+ *
+ * - 工具、参数检查、hooks 和 /api/mcp 完全是同一份（registerBoardTools），客户端名记为 dialog。
+ * - 省轮次：白板摘要直接放进提示词（不用先 board_read）；board_write 写完服务器自动排版
+ *   （不用再 board_layout）；不开思考模式。
+ * - 每一步都通过 emit 推给浏览器：调了什么工具、白板版本变了（浏览器马上拉新白板）、最后的回复。
+ * - 模型默认会写 Markdown，回复要纯文本：提示词里要求，最后再清一遍 ** # ` 这些符号。
+ */
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
+
+import { boardSummary } from "./board-ops.js";
+import { SERVER_INFO, registerBoardTools } from "./server.js";
+import { redisStore } from "./store.js";
+
+import type { Store } from "./store.js";
+import type { ChatEvent } from "../../board-core/types.js";
+
+const GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions";
+export const DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
+export const MAX_STEPS = 12;
+const TOOL_RESULT_CHARS = 6000;
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export type AgentEvent = ChatEvent;
+
+interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+type ModelMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export class GatewayError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const systemPrompt = (boardId: string, summary: string) =>
+  `你是白板助手。用户在一块 Excalidraw 白板（boardId: ${boardId}）旁边和你对话，你用工具改这块白板。
+
+怎么画：
+- board_write 写条目：heading 标题、text 段落、list 列表、note 便签、box 方框、code 代码块、arrow 箭头。
+- 位置由服务器排版，不要给坐标。尽量一次 board_write 写完所有条目和箭头（箭头可以连同一次写入里的新条目）。
+- 流程、步骤、调用关系画成 box + arrow；补充说明用 note，并用 near 指向它解释的条目。
+- 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
+- 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
+
+白板现在的内容（每行一个条目：id 类型 文字 @位置）：
+${summary}
+
+回复：用一两句简短的中文纯文本说你做了什么。不要用 Markdown（不要 **、#、反引号、列表符号）。`;
+
+/** 模型偶尔还是会写 Markdown：去掉加粗、标题、代码标记和列表符号 */
+export const plainText = (s: string) =>
+  s
+    .replace(/```[a-z]*\n?/gi, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*]\s+/gm, "")
+    .trim();
+
+/** 进程内连上同一个白板服务器 */
+export const connectBoard = async (store: Store) => {
+  const server = new McpServer(SERVER_INFO);
+  registerBoardTools(server, { store, client: "dialog" });
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: "dialog", version: "1.0.0" });
+  await client.connect(clientSide);
+  return client;
+};
+
+const gatewayError = (status: number, body: string) => {
+  if (status === 401) {
+    return new GatewayError(status, "服务器连不上 AI Gateway（认证失败）");
+  }
+  if (status === 402 || status === 403) {
+    return new GatewayError(
+      status,
+      /customer_verification|credit card|verification/i.test(body)
+        ? "AI Gateway 的免费额度还没解锁（Vercel 团队需要先绑定银行卡）"
+        : "AI Gateway 额度不足或没有权限",
+    );
+  }
+  if (status === 429) {
+    return new GatewayError(status, "模型请求太频繁，稍后再试");
+  }
+  return new GatewayError(status, `模型服务暂时不可用（${status}）`);
+};
+
+export interface RunDialogOptions {
+  boardId: string;
+  messages: ChatMessage[];
+  emit: (e: AgentEvent) => void;
+  /** AI Gateway 的认证：本地用 API key，部署后用 Vercel OIDC */
+  token: () => Promise<string>;
+  deadline: number;
+  model?: string;
+  store?: Store;
+  fetchImpl?: typeof fetch;
+}
+
+export const runDialog = async (opts: RunDialogOptions) => {
+  const startedAt = Date.now();
+  const store = opts.store ?? redisStore;
+  const model = opts.model ?? DEFAULT_MODEL;
+  const doFetch = opts.fetchImpl ?? fetch;
+  const client = await connectBoard(store);
+  let steps = 0;
+  try {
+    const { tools } = await client.listTools();
+    const modelTools = tools.map((t) => ({
+      type: "function" as const,
+      function: {
+        name: t.name,
+        description: t.description ?? "",
+        parameters: t.inputSchema,
+      },
+    }));
+    const board = await store.readBoard(opts.boardId);
+    const history: ModelMessage[] = [
+      {
+        role: "system",
+        content: systemPrompt(opts.boardId, boardSummary(board)),
+      },
+      ...opts.messages.map(
+        (m) => ({ role: m.role, content: m.content } as ModelMessage),
+      ),
+    ];
+
+    for (;;) {
+      if (Date.now() > opts.deadline) {
+        opts.emit({
+          type: "text",
+          text: "这次花的时间太长，先停在这里。白板上已经完成的部分都保留了。",
+        });
+        break;
+      }
+      const res = await doFetch(GATEWAY_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await opts.token()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: history,
+          tools: modelTools,
+          max_tokens: 4000,
+          temperature: 0.2,
+        }),
+        signal: AbortSignal.timeout(
+          Math.max(5_000, opts.deadline - Date.now()),
+        ),
+      });
+      if (!res.ok) {
+        throw gatewayError(res.status, await res.text().catch(() => ""));
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{
+          message?: { content?: string | null; tool_calls?: ToolCall[] };
+        }>;
+      };
+      const message = data.choices?.[0]?.message ?? {};
+      const calls = message.tool_calls ?? [];
+      if (!calls.length) {
+        opts.emit({
+          type: "text",
+          text: plainText(message.content ?? "") || "好了。",
+        });
+        break;
+      }
+      if (steps >= MAX_STEPS) {
+        opts.emit({
+          type: "text",
+          text: `已经用了 ${MAX_STEPS} 步工具，先停在这里。白板上已经完成的部分都保留了。`,
+        });
+        break;
+      }
+      steps++;
+      history.push({
+        role: "assistant",
+        content: message.content ?? null,
+        tool_calls: calls,
+      });
+      for (const call of calls) {
+        const t0 = Date.now();
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(call.function.arguments || "{}");
+        } catch {
+          // 参数不是合法 JSON：交给服务器的参数检查报错（也会被记账）
+        }
+        // 对话框只改它旁边这块白板
+        if ("boardId" in args || call.function.name.startsWith("board_")) {
+          args.boardId = opts.boardId;
+        }
+        const result = (await client.callTool({
+          name: call.function.name,
+          arguments: args,
+        })) as {
+          content: Array<{ text?: string }>;
+          isError?: boolean;
+        };
+        const text = result.content.map((c) => c.text ?? "").join("");
+        const ok = !result.isError;
+        opts.emit({
+          type: "step",
+          tool: call.function.name,
+          ok,
+          ms: Date.now() - t0,
+          ...(ok ? {} : { note: text.slice(0, 200) }),
+        });
+        if (
+          ok &&
+          call.function.name.startsWith("board_") &&
+          call.function.name !== "board_read"
+        ) {
+          try {
+            const version = JSON.parse(text).version;
+            if (typeof version === "number") {
+              opts.emit({ type: "board", version });
+            }
+          } catch {
+            // 不是 JSON 就不推版本，浏览器靠轮询
+          }
+        }
+        history.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content:
+            text.length > TOOL_RESULT_CHARS
+              ? `${text.slice(0, TOOL_RESULT_CHARS)}…（截断）`
+              : text,
+        });
+      }
+    }
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+  opts.emit({ type: "done", ms: Date.now() - startedAt, steps, model });
+};

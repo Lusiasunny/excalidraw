@@ -150,6 +150,8 @@ import "./index.scss";
 import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanner";
 import { AppSidebar } from "./components/AppSidebar";
 import { VSCodeEmbed } from "./vscode/VSCodeEmbed";
+import { BoardSync, boardIdFromUrl } from "./board/boardSync";
+import { ChatPanel } from "./board/ChatPanel";
 import {
   consumeAccessKeyFromUrl,
   insertVSCodeElement,
@@ -397,8 +399,29 @@ const renderVSCodeEmbeddable: Required<ExcalidrawProps>["renderEmbeddable"] = (
 // 带口令的链接 …/#key=口令：页面一加载就记住口令并从地址栏去掉
 consumeAccessKeyFromUrl();
 
+/** 第 2 课：agent 通过 MCP 写的白板（地址里 ?board=xxx，默认 main） */
+const BOARD_ID = boardIdFromUrl();
+
 const ExcalidrawWrapper = () => {
   const excalidrawAPI = useExcalidrawAPI();
+
+  // 把服务器上的白板同步到画布（只动 mcp_ 开头的元素）
+  const boardSyncRef = useRef<BoardSync | null>(null);
+  useEffect(() => {
+    if (!excalidrawAPI) {
+      return;
+    }
+    const sync = new BoardSync(excalidrawAPI, BOARD_ID);
+    boardSyncRef.current = sync;
+    sync.start();
+    return () => {
+      sync.stop();
+      boardSyncRef.current = null;
+    };
+  }, [excalidrawAPI]);
+  const pullBoardNow = useCallback(() => {
+    boardSyncRef.current?.pullNow();
+  }, []);
 
   const [errorMessage, setErrorMessage] = useState("");
   const isCollabDisabled = isRunningInIframe();
@@ -749,6 +772,10 @@ const ExcalidrawWrapper = () => {
     appState: AppState,
     files: BinaryFiles,
   ) => {
+    // 画布第一次 onChange 之后才往上画服务器的白板（之前初始数据还没载入）
+    boardSyncRef.current?.markReady();
+    boardSyncRef.current?.noteActivity();
+
     if (collabAPI?.isCollaborating()) {
       collabAPI.syncElements(elements);
     }
@@ -1347,6 +1374,11 @@ const ExcalidrawWrapper = () => {
           />
         )}
       </Excalidraw>
+      <ChatPanel
+        boardId={BOARD_ID}
+        theme={editorTheme}
+        onBoardChanged={pullBoardNow}
+      />
     </div>
   );
 };

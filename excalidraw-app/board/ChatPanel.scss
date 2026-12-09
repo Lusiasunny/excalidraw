@@ -1,0 +1,212 @@
+// 白板对话框。在 Excalidraw 容器外面，所以不用它的 CSS 变量，深浅色自己定。
+.board-chat {
+  --chat-bg: #ffffff;
+  --chat-fg: #1e1e1e;
+  --chat-muted: #6b6b75;
+  --chat-border: #e3e3e8;
+  --chat-user: #e8e7ff;
+  --chat-assistant: #f4f4f6;
+  --chat-error: #c92a2a;
+  --chat-accent: #6965db;
+  --chat-accent-fg: #ffffff;
+
+  &.theme--dark {
+    --chat-bg: #232329;
+    --chat-fg: #e3e3e8;
+    --chat-muted: #a0a0aa;
+    --chat-border: #3d3d45;
+    --chat-user: #3b3a6b;
+    --chat-assistant: #2e2e35;
+    --chat-error: #ff8787;
+    --chat-accent: #a8a5ff;
+    --chat-accent-fg: #121212;
+  }
+
+  position: fixed;
+  right: 16px;
+  // 让开右下角的帮助按钮
+  bottom: 64px;
+  // Excalidraw 的层级：手机底部工具栏 60 < 这里 70 < 右键菜单 90 < 素材库 120 < 弹窗 1000
+  z-index: 70;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei",
+    sans-serif;
+  font-size: 14px;
+  color: var(--chat-fg);
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  &__toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border: 1px solid var(--chat-border);
+    border-radius: 999px;
+    background: var(--chat-bg);
+    color: var(--chat-fg);
+    font: inherit;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+
+    &:hover {
+      border-color: var(--chat-accent);
+    }
+  }
+
+  &__panel {
+    display: flex;
+    flex-direction: column;
+    width: 360px;
+    height: min(560px, calc(100vh - 140px));
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    background: var(--chat-bg);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+    overflow: hidden;
+  }
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--chat-border);
+    font-weight: 600;
+  }
+
+  &__close {
+    border: none;
+    background: none;
+    color: var(--chat-muted);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  &__list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    overscroll-behavior: contain;
+  }
+
+  &__hint,
+  &__meta {
+    color: var(--chat-muted);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  &__turn {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 12px;
+
+    &.is-user {
+      align-items: flex-end;
+    }
+
+    &.is-assistant {
+      align-items: flex-start;
+    }
+  }
+
+  &__bubble {
+    max-width: 85%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+
+    .is-user & {
+      background: var(--chat-user);
+    }
+
+    .is-assistant & {
+      background: var(--chat-assistant);
+    }
+
+    .is-error & {
+      color: var(--chat-error);
+    }
+  }
+
+  &__steps {
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--chat-muted);
+
+    li.is-failed {
+      color: var(--chat-error);
+    }
+  }
+
+  &__note {
+    margin-left: 14px;
+    white-space: pre-wrap;
+  }
+
+  &__form {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    border-top: 1px solid var(--chat-border);
+
+    textarea,
+    input {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 8px;
+      border: 1px solid var(--chat-border);
+      border-radius: 8px;
+      background: var(--chat-bg);
+      color: var(--chat-fg);
+      font: inherit;
+      resize: none;
+    }
+
+    button {
+      padding: 0 14px;
+      border: none;
+      border-radius: 8px;
+      background: var(--chat-accent);
+      color: var(--chat-accent-fg);
+      font: inherit;
+      cursor: pointer;
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+    }
+  }
+
+  // 手机：按钮放在底部工具栏（约 100px 高，右侧有撤销/重做）上方；面板从底部弹出、占满宽度
+  @media (max-width: 600px) {
+    right: 12px;
+    bottom: calc(110px + env(safe-area-inset-bottom));
+
+    &__toggle-label {
+      display: none;
+    }
+
+    &:has(.board-chat__panel) {
+      left: 0;
+      right: 0;
+      bottom: 0;
+    }
+
+    &__panel {
+      width: 100%;
+      height: 60vh;
+      border-radius: 12px 12px 0 0;
+    }
+  }
+}

@@ -1,4 +1,5 @@
 {
+  "regions": ["sfo1"],
   "headers": [
     {
       "source": "/(.*)",
@@ -73,10 +74,17 @@
   "functions": {
     "api/vscode.ts": {
       "maxDuration": 60
+    },
+    "api/mcp.ts": {
+      "maxDuration": 120
+    },
+    "api/chat.ts": {
+      "maxDuration": 120
     }
   },
   "framework": null,
   "buildCommand": "yarn build",
   "outputDirectory": "excalidraw-app/build",
-  "installCommand": "yarn install"
+  "installCommand": "yarn install",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)reports' 2>/dev/null && exit 0 || exit 1"
 }
