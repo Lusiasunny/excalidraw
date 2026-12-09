@@ -12,3 +12,8 @@ coverage
 # 第 7 项：agent 读写的原文（约定、题目、记录、样张），保持原样；只格式化 README
 fontlab/*
 !fontlab/README.md
+# 第 5 项：五个会话的题目和共享记录、跑分原始结果，保持原样；只格式化 README
+phone-lab/*
+!phone-lab/README.md
+# 第 6 项：夜间 routine 自动写的日报，保持原样
+reports/*

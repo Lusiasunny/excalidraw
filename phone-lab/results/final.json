@@ -1,0 +1,1324 @@
+{
+  "at": "2026-12-09T12:26:37.405Z",
+  "offline": false,
+  "model": {
+    "jev": "jev-latest",
+    "chat": "glm-4.5-flash"
+  },
+  "rows": [
+    {
+      "scheme": "base",
+      "board": "B1",
+      "hard": 5,
+      "byKind": {
+        "label_overlap": 3,
+        "arrow_through": 1,
+        "label_crossed": 1
+      },
+      "issues": [
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "a2",
+            "s2"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "a2",
+            "s3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "a4",
+            "s3"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "a4",
+            "s3"
+          ]
+        },
+        {
+          "kind": "label_crossed",
+          "ids": [
+            "a2",
+            "a4"
+          ]
+        }
+      ],
+      "minFont": 14,
+      "screens": 0.92,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 72,
+      "noteGap": 88,
+      "refs": 0,
+      "drawn": 4,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "基线：按写入顺序一列排开，箭头画直线，不绕开方框"
+      ]
+    },
+    {
+      "scheme": "base",
+      "board": "B2",
+      "hard": 12,
+      "byKind": {
+        "label_overlap": 8,
+        "arrow_through": 1,
+        "label_crossed": 3
+      },
+      "issues": [
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e1",
+            "cc"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e1",
+            "mcp"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e3",
+            "hook"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e3",
+            "store"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e4",
+            "store"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e4",
+            "store"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e5",
+            "cc"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e5",
+            "mcp"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "e5",
+            "e1"
+          ]
+        },
+        {
+          "kind": "label_crossed",
+          "ids": [
+            "e1",
+            "e5"
+          ]
+        },
+        {
+          "kind": "label_crossed",
+          "ids": [
+            "e3",
+            "e4"
+          ]
+        },
+        {
+          "kind": "label_crossed",
+          "ids": [
+            "e5",
+            "e1"
+          ]
+        }
+      ],
+      "minFont": 14,
+      "screens": 0.68,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 70,
+      "noteGap": 156,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "基线：按写入顺序一列排开，箭头画直线，不绕开方框"
+      ]
+    },
+    {
+      "scheme": "base",
+      "board": "B3",
+      "hard": 2,
+      "byKind": {
+        "label_overlap": 2
+      },
+      "issues": [
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "run",
+            "code"
+          ]
+        },
+        {
+          "kind": "label_overlap",
+          "ids": [
+            "run",
+            "out"
+          ]
+        }
+      ],
+      "minFont": 14,
+      "screens": 0.62,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 88,
+      "noteGap": 132,
+      "refs": 0,
+      "drawn": 1,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "基线：按写入顺序一列排开，箭头画直线，不绕开方框"
+      ]
+    },
+    {
+      "scheme": "base",
+      "board": "B4",
+      "hard": 56,
+      "byKind": {
+        "arrow_through": 56
+      },
+      "issues": [
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e1",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e2",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e2",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e3",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e3",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e3",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e4",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e4",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e4",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e4",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e5",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e5",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e5",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e5",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e5",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e6",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i0"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "e7",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i1"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m0",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i2"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m1",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m2",
+            "i3"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m2",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m2",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m2",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m2",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m3",
+            "i4"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m3",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m3",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m3",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m4",
+            "i5"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m4",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m4",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m5",
+            "i6"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m5",
+            "i7"
+          ]
+        },
+        {
+          "kind": "arrow_through",
+          "ids": [
+            "m6",
+            "i7"
+          ]
+        }
+      ],
+      "minFont": 16,
+      "screens": 1.11,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 76,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "基线：按写入顺序一列排开，箭头画直线，不绕开方框"
+      ]
+    },
+    {
+      "scheme": "R",
+      "board": "B1",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.87,
+      "orderViolations": 0,
+      "bends": 2,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 120,
+      "noteGap": 12,
+      "refs": 0,
+      "drawn": 4,
+      "ms": 3,
+      "msCached": 1,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 s1 按拓扑层级：s1 → s2 → s3 → s4；环 s2/s3/s4；回边 a4",
+        "并列：c1、c2（桌面上同一行、大小相近、没有箭头相连）",
+        "就近附着：n1→s3：同一行"
+      ]
+    },
+    {
+      "scheme": "R",
+      "board": "B2",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.65,
+      "orderViolations": 0,
+      "bends": 4,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 115,
+      "noteGap": 29,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 1,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 cc 按拓扑层级：cc → mcp → hook → store+vm；环 cc/mcp；回边 e5",
+        "就近附着：n1→hook：同一行"
+      ]
+    },
+    {
+      "scheme": "R",
+      "board": "B3",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.52,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 219,
+      "noteGap": 18,
+      "refs": 0,
+      "drawn": 1,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 code 按拓扑层级：code → out",
+        "就近附着：n3→out：同一行，n1、n2→code：紧上面（下面那道缝有短箭头）"
+      ]
+    },
+    {
+      "scheme": "R",
+      "board": "B4",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 16,
+      "screens": 1.08,
+      "orderViolations": 0,
+      "bends": 28,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 73,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 1,
+      "msCached": 1,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 center 按拓扑层级：center → [i0/i1/i2/i3/i4/i5/i6/i7 竖排] → plan",
+        "中心方框字大一号：center、plan"
+      ]
+    },
+    {
+      "scheme": "J1",
+      "board": "B1",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.87,
+      "orderViolations": 0,
+      "bends": 2,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 120,
+      "noteGap": 12,
+      "refs": 0,
+      "drawn": 4,
+      "ms": 3,
+      "msCached": 1,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 7974,
+      "outputTokens": 1552,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "Jev：1 次请求（缓存 1），输入 7974 / 输出 1552 token，1 ms",
+        "角色（* 是规则定的）：标题 title、h2｜概念 intro｜步骤 s1、s2、s3、s4｜补充 n1→s3、l1｜并列项 c1、c2",
+        "重要性（0–2）：title 1.93、intro 1.27、s1 1.54、s2 1.38、s3 1.33、s4 1.26、n1 0.37、h2 1.53、c1 1.24、c2 1.39",
+        "强调：次要 n1",
+        "箭头图按层：s1 → s2 → s3 → s4；回边 a4",
+        "并列项并排：c1、c2",
+        "附着：n1→s3 同一行"
+      ]
+    },
+    {
+      "scheme": "J1",
+      "board": "B2",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.65,
+      "orderViolations": 0,
+      "bends": 4,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 115,
+      "noteGap": 29,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 1,
+      "msCached": 0,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 5978,
+      "outputTokens": 1216,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "Jev：1 次请求（缓存 1），输入 5978 / 输出 1216 token，0 ms",
+        "角色（* 是规则定的）：标题 title｜概念 desc｜步骤 cc、mcp、hook、store、vm*｜补充 n1→hook",
+        "不认模型的答案：vm（角色把握 0.43 < 0.5）",
+        "重要性（0–2）：title 1.92、desc 1.11、mcp 1.36、hook 1.21、store 1.05、vm 0.75",
+        "箭头图按层：cc → mcp → hook → store+vm；回边 e5",
+        "附着：n1→hook 同一行"
+      ]
+    },
+    {
+      "scheme": "J1",
+      "board": "B3",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.57,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 230,
+      "noteGap": 14,
+      "refs": 0,
+      "drawn": 1,
+      "ms": 1,
+      "msCached": 0,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 4599,
+      "outputTokens": 838,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "Jev：1 次请求（缓存 1），输入 4599 / 输出 838 token，0 ms",
+        "角色（* 是规则定的）：标题 title｜代码 code｜输出 out｜补充 n1→code、n2→code、n3→out",
+        "重要性（0–2）：title 1.92、code 1.92、out 1.42、n1 0.77、n2 0.72、n3 0.32",
+        "强调：次要 n3",
+        "箭头图按层：code → out",
+        "附着：n1、n2→code 紧上面（下面有箭头连着下一行，插进去箭头就得绕道）；n3→out 紧下面"
+      ]
+    },
+    {
+      "scheme": "J1",
+      "board": "B4",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 16,
+      "screens": 1.08,
+      "orderViolations": 0,
+      "bends": 28,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 73,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 1,
+      "msCached": 1,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 10171,
+      "outputTokens": 2240,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "Jev：1 次请求（缓存 1），输入 10171 / 输出 2240 token，1 ms",
+        "角色（* 是规则定的）：标题 title｜概念 p｜步骤 center*｜并列项 i0、i1、i2、i3、i4、i5、i6、i7｜输出 plan",
+        "不认模型的答案：center（角色把握 0.34 < 0.5）",
+        "重要性（0–2）：title 1.92、p 0.91、center 1.56、i0 1.14、i1 1.12、i2 1.03、i3 1.01、i4 0.98、i5 0.96、i6 0.97、i7 0.68、plan 1.62",
+        "强调：突出 center、plan",
+        "箭头图按层：center → [i0/i1/i2/i3/i4/i5/i6/i7 竖排] → plan"
+      ]
+    },
+    {
+      "scheme": "J2",
+      "board": "B1",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.87,
+      "orderViolations": 0,
+      "bends": 2,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 120,
+      "noteGap": 18,
+      "refs": 0,
+      "drawn": 4,
+      "ms": 2,
+      "msCached": 0,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 1134,
+      "outputTokens": 59,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "调 Jev 1 次（kind），走缓存",
+        "Jev 判整板：loop 98%、mixed 2%",
+        "模板：loop（流程含循环）",
+        "图按层级：s1 / s2 / s3 / s4",
+        "并列：c1、c2（并排）",
+        "便签：n1 进 s3 那一行",
+        "编号：s1、s2、s3、s4"
+      ]
+    },
+    {
+      "scheme": "J2",
+      "board": "B2",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.65,
+      "orderViolations": 0,
+      "bends": 4,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 115,
+      "noteGap": 29,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 1,
+      "msCached": 0,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 1022,
+      "outputTokens": 59,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "调 Jev 1 次（kind），走缓存",
+        "Jev 判整板：loop 100%",
+        "模板：loop（流程含循环）",
+        "图按层级：cc / mcp / hook / store+vm",
+        "便签：n1 进 hook 那一行"
+      ]
+    },
+    {
+      "scheme": "J2",
+      "board": "B3",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.52,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 221,
+      "noteGap": 15,
+      "refs": 0,
+      "drawn": 1,
+      "ms": 0,
+      "msCached": 0,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 1031,
+      "outputTokens": 59,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "调 Jev 1 次（kind），走缓存",
+        "Jev 判整板：doc 98%、timeline 2%",
+        "模板：doc（文档清单）",
+        "图按层级：code / out",
+        "便签：n1、n2 放在 code 紧上面（后面有短箭头），n3 进 out 那一行"
+      ]
+    },
+    {
+      "scheme": "J2",
+      "board": "B4",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 16,
+      "screens": 1.08,
+      "orderViolations": 0,
+      "bends": 28,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 73,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 1,
+      "msCached": 1,
+      "calls": 1,
+      "callsFromCache": 1,
+      "inputTokens": 1269,
+      "outputTokens": 87,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "调 Jev 1 次（kind + center），走缓存",
+        "Jev 判整板：tree 100%",
+        "模板：tree（层级树），Jev 选的中心 center",
+        "图按层级：center / i0 / i1 / i2 / i3 / i4 / i5 / i6 / i7 / plan",
+        "强调：center"
+      ]
+    },
+    {
+      "scheme": "L",
+      "board": "B1",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.79,
+      "orderViolations": 0,
+      "bends": 2,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 126,
+      "noteGap": 138,
+      "refs": 1,
+      "drawn": 3,
+      "ms": 3,
+      "msCached": 1,
+      "calls": 2,
+      "callsFromCache": 2,
+      "inputTokens": 2020,
+      "outputTokens": 139,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [
+        "箭头 a4 画线会穿过别的条目，改成了编号引用"
+      ],
+      "notes": [
+        "计划来自模型",
+        "模型第 1 次：0.0 s（缓存），输入 958 / 输出 70 token",
+        "第 1 份不合法：rows 第 3 行有 4 个，一行最多 3 个",
+        "模型第 2 次：0.0 s（缓存），输入 1062 / 输出 69 token",
+        "第 2 份合法，软问题 1 条：程序排的时候箭头 a4 画线会穿过别的条目，改成了编号引用；why：循环流程分两行展示",
+        "用第 2 份：行：title｜intro｜s1+s2+s3｜s4｜n1｜h2｜c1+c2｜l1；编号：s1、s2、s3、s4"
+      ]
+    },
+    {
+      "scheme": "L",
+      "board": "B2",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.74,
+      "orderViolations": 0,
+      "bends": 6,
+      "crossings": 1,
+      "brokenWords": 0,
+      "avgJump": 100,
+      "noteGap": 14,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 2,
+      "msCached": 1,
+      "calls": 2,
+      "callsFromCache": 2,
+      "inputTokens": 1872,
+      "outputTokens": 102,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "计划来自模型",
+        "模型第 1 次：0.0 s（缓存），输入 863 / 输出 52 token",
+        "第 1 份合法，软问题 3 条：程序排的时候箭头 e5 和同一对条目之间的其他线挤在一起，改成了编号引用；程序排的时候cc、mcp 放在一行太挤，mcp 移到下一行；程序排的时候store、vm 放在一行太挤，vm 移到下一行；why：从上到下的调用流程，分支并列排列",
+        "模型第 2 次：0.0 s（缓存），输入 1009 / 输出 50 token",
+        "第 2 份合法，没有软问题；why：垂直排列避免拥挤，编号引用解决箭头冲突",
+        "用第 2 份：行：title｜desc｜cc｜mcp｜hook｜n1｜store｜vm"
+      ]
+    },
+    {
+      "scheme": "L",
+      "board": "B3",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.54,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 153,
+      "noteGap": 54,
+      "refs": 1,
+      "drawn": 0,
+      "ms": 1,
+      "msCached": 0,
+      "calls": 2,
+      "callsFromCache": 2,
+      "inputTokens": 1711,
+      "outputTokens": 88,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "计划来自模型",
+        "模型第 1 次：0.0 s（缓存），输入 820 / 输出 39 token",
+        "第 1 份不合法：rows 漏了 n1、n2、n3",
+        "模型第 2 次：0.0 s（缓存），输入 891 / 输出 49 token",
+        "第 2 份合法，没有软问题；why：代码讲解：斐波那契",
+        "用第 2 份：行：title｜code｜n1+n2+n3｜out；编号引用：run",
+        "出现编号引用，给相关的图编号：out"
+      ]
+    },
+    {
+      "scheme": "L",
+      "board": "B4",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 16,
+      "screens": 1.08,
+      "orderViolations": 0,
+      "bends": 28,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 73,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 2,
+      "msCached": 1,
+      "calls": 2,
+      "callsFromCache": 2,
+      "inputTokens": 2164,
+      "outputTokens": 167,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "计划来自规则",
+        "模型第 1 次：0.0 s（缓存），输入 1028 / 输出 84 token",
+        "第 1 份不合法：emphasis.id：Invalid input",
+        "模型第 2 次：0.0 s（缓存），输入 1136 / 输出 83 token",
+        "第 2 份不合法：emphasis：Invalid input: expected record, received number",
+        "修了一次还不合法：退回规则",
+        "规则：图 center 按拓扑层级：center → [i0/i1/i2/i3/i4/i5/i6/i7 竖排] → plan",
+        "规则：中心方框字大一号：center、plan"
+      ]
+    },
+    {
+      "scheme": "E",
+      "board": "B1",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.86,
+      "orderViolations": 0,
+      "bends": 2,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 129,
+      "noteGap": 51,
+      "refs": 0,
+      "drawn": 4,
+      "ms": 85,
+      "msCached": 11,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 s1…（4 个节点）：ELK 出几何，4 层，最宽一层 1 个，方框格宽 150，宽 193 px",
+        "便签 n1 放在图右边、和它解释的条目对齐",
+        "c1、c2 并排",
+        "成本：elkjs 1.6 MB（加载 42 ms，进程里第一次布局 34 ms）；这块板 ELK 跑了 2 次，方案共 85 ms"
+      ]
+    },
+    {
+      "scheme": "E",
+      "board": "B2",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.71,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 101,
+      "noteGap": 134,
+      "refs": 0,
+      "drawn": 5,
+      "ms": 12,
+      "msCached": 11,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 cc…（5 个节点）：ELK 出几何，4 层，最宽一层 2 个，方框格宽 150，宽 261 px",
+        "便签 n1 放在图下面",
+        "成本：elkjs 1.6 MB（加载 42 ms，进程里第一次布局 34 ms）；这块板 ELK 跑了 2 次，方案共 12 ms"
+      ]
+    },
+    {
+      "scheme": "E",
+      "board": "B3",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 14,
+      "screens": 0.6,
+      "orderViolations": 0,
+      "bends": 0,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 138,
+      "noteGap": 119,
+      "refs": 0,
+      "drawn": 1,
+      "ms": 8,
+      "msCached": 8,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 code…（2 个节点）：ELK 出几何，2 层，最宽一层 1 个，方框格宽 150，宽 343 px",
+        "便签 n1、n2、n3 放在图下面",
+        "成本：elkjs 1.6 MB（加载 42 ms，进程里第一次布局 34 ms）；这块板 ELK 跑了 2 次，方案共 8 ms"
+      ]
+    },
+    {
+      "scheme": "E",
+      "board": "B4",
+      "hard": 0,
+      "byKind": {},
+      "issues": [],
+      "minFont": 16,
+      "screens": 1.08,
+      "orderViolations": 0,
+      "bends": 28,
+      "crossings": 0,
+      "brokenWords": 0,
+      "avgJump": 73,
+      "noteGap": null,
+      "refs": 0,
+      "drawn": 16,
+      "ms": 46,
+      "msCached": 41,
+      "calls": 0,
+      "callsFromCache": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": 0,
+      "deterministic": true,
+      "warnings": [],
+      "notes": [
+        "图 center…（10 个节点）：ELK 在 343 px 里排不下（最宽一层 8 个），交给内核，按 ELK 的分层出行，一层放不下就一个一行",
+        "成本：elkjs 1.6 MB（加载 42 ms，进程里第一次布局 34 ms）；这块板 ELK 跑了 8 次，方案共 46 ms"
+      ]
+    }
+  ]
+}
