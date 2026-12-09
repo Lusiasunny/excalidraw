@@ -11,7 +11,10 @@
  *      把视口移过去，并且最多缩到 100%（scale-down），不打扰之后的浏览。
  * - 第 7 项：响应里的 fonts（板上用到的自定义字体）交给 boardFonts 加载；先按已有字体画出来，
  *   新字体（或新版本）加载好后再重画一次，板上的字换成新字形。
+ * - 第 5 项：屏幕窄（手机）时，条目先按方案 R 重排成适合屏宽的一列再画（phoneView.ts），只改显示；
+ *   屏幕宽窄变了（转屏、拉窗口）就按新的宽窄重画。
  * - 已知限制：在画布上拖动 mcp_ 元素，下一次服务器改版会被覆盖（单向同步，作业不要求回写）。
+ *   手机上人手画的元素（例如 VS Code）还在桌面坐标，不跟着重排。
  */
 import {
   CaptureUpdateAction,
@@ -23,6 +26,12 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { MCP_PREFIX, toSkeletons } from "../../board-core/skeleton";
 
 import { syncBoardFonts } from "./boardFonts";
+import {
+  PHONE_QUERY,
+  isPhoneScreen,
+  phoneItems,
+  phoneWidth,
+} from "./phoneView";
 
 import type { BoardState, PlacedItem } from "../../board-core/types";
 
@@ -75,12 +84,20 @@ export class BoardSync {
   private failures = 0;
   /** 已经加载好的自定义字体：名字 → Excalidraw 字体编号 */
   private fontIds: Record<string, number> = {};
+  /** 手机上：按屏宽重排过的条目（对应哪一版白板） */
+  private phone: { board: BoardState; items: PlacedItem[] } | null = null;
+  private phoneMode = isPhoneScreen();
+  private media =
+    typeof window !== "undefined"
+      ? window.matchMedia?.(PHONE_QUERY)
+      : undefined;
 
   constructor(private api: ExcalidrawImperativeAPI, readonly boardId: string) {}
 
   start() {
     document.addEventListener("visibilitychange", this.onVisibility);
     document.fonts?.addEventListener?.("loadingdone", this.onFontsLoaded);
+    this.media?.addEventListener?.("change", this.onScreenChange);
     this.schedule(0);
   }
 
@@ -89,6 +106,7 @@ export class BoardSync {
     window.clearTimeout(this.timer);
     document.removeEventListener("visibilitychange", this.onVisibility);
     document.fonts?.removeEventListener?.("loadingdone", this.onFontsLoaded);
+    this.media?.removeEventListener?.("change", this.onScreenChange);
   }
 
   /** 画布第一次 onChange 之后调用：之前拉到的白板这时才画上去 */
@@ -151,6 +169,40 @@ export class BoardSync {
     }
   };
 
+  /** 屏幕在手机 / 桌面之间切换：按新的宽窄重画，视口重新对准内容 */
+  private onScreenChange = async () => {
+    this.phoneMode = isPhoneScreen();
+    const board = this.board;
+    if (!board) {
+      return;
+    }
+    if (this.phoneMode) {
+      await this.preparePhone(board);
+    }
+    if (this.ready && this.board === board) {
+      this.movedViewport = false;
+      this.apply(board);
+    }
+  };
+
+  private async preparePhone(board: BoardState) {
+    try {
+      this.phone = {
+        board,
+        items: await phoneItems(board.items, phoneWidth(window.innerWidth)),
+      };
+    } catch {
+      // 排版代码没加载上或出错：照桌面样子画，白板照样能看
+      this.phone = null;
+    }
+  }
+
+  private displayItems(board: BoardState) {
+    return this.phoneMode && this.phone?.board === board
+      ? this.phone.items
+      : board.items;
+  }
+
   private onFontsLoaded = () => {
     if (this.board && this.ready) {
       this.apply(this.board);
@@ -187,6 +239,9 @@ export class BoardSync {
         return;
       }
       this.version = board.version;
+      if (this.phoneMode) {
+        await this.preparePhone(board);
+      }
       this.board = board;
       this.lastActivity = Date.now();
       if (this.ready) {
@@ -210,7 +265,8 @@ export class BoardSync {
     if (this.api.isDestroyed) {
       return;
     }
-    const skeletons = toSkeletons(board.items, {
+    const items = this.displayItems(board);
+    const skeletons = toSkeletons(items, {
       fontIds: this.fontIds,
     }) as unknown as Skeletons;
     const fresh = convertToExcalidrawElements(skeletons, {
@@ -228,7 +284,7 @@ export class BoardSync {
       const humanDrawn = others.some((el) => !el.isDeleted);
       if (!humanDrawn) {
         this.api.setViewport({
-          target: boundsOf(board.items),
+          target: boundsOf(items),
           fit: "scale-down",
           animation: false,
         });
