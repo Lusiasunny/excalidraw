@@ -125,7 +125,7 @@ const itemSchema = z
 const layoutMode = z
   .enum(LAYOUT_MODES)
   .describe(
-    "document 文档（从上到下，图在中间）| grid 网格 | flow 流程图（所有连起来的条目画成一张图）",
+    "document 文档（从上到下，图在中间）| grid 网格（卡片三列平铺，箭头是直线、会穿过别的卡片：只用于没有箭头的条目）| flow 流程图（所有连起来的条目画成一张图）",
   );
 
 const projectFile = z
