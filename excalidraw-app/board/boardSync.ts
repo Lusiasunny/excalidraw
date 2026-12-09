@@ -66,6 +66,20 @@ const boundsOf = (items: PlacedItem[]) => {
   ] as [number, number, number, number];
 };
 
+/**
+ * 对话框开着时，它浮在白板右边（宽 360 px），刚画好的条目会被它挡住一截。
+ * 第一次把视口移到条目上时，把它占的宽度从右边让出来。
+ * 手机上对话框铺满整屏（左边缘在屏幕左半边），白板本来就看不见，不用让。
+ */
+export const chatPanelInset = () => {
+  const panel = document.querySelector(".board-chat__panel");
+  if (!panel) {
+    return 0;
+  }
+  const { left } = panel.getBoundingClientRect();
+  return left > window.innerWidth / 2 ? Math.ceil(window.innerWidth - left) : 0;
+};
+
 /** 地址里的 ?board=xxx，没有就用 main */
 export const boardIdFromUrl = () => {
   const id = new URLSearchParams(window.location.search).get("board");
@@ -283,10 +297,12 @@ export class BoardSync {
       this.movedViewport = true;
       const humanDrawn = others.some((el) => !el.isDeleted);
       if (!humanDrawn) {
+        const right = chatPanelInset();
         this.api.setViewport({
           target: boundsOf(items),
           fit: "scale-down",
           animation: false,
+          ...(right ? { offsets: { right: right + 24 } } : {}),
         });
       }
     }
