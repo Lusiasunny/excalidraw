@@ -57,3 +57,25 @@ yarn fix             # Auto-fix formatting and linting issues
 - 运行按钮是 Code Runner 扩展（固定版本，从 Open VSX 装）。装不上不能挡住打开 VS Code。自动化测试不要写 `hello.py`（那是用户自己的文件），用 `e2e_*.py` 并测完删掉。
 - 字太小：Excalidraw 按白板缩放比例 `scale(zoom)` 缩放嵌入元素，VS Code 在 Mac 浏览器里默认又偏小（编辑器、终端 12px，界面 13px）。所以元素里的内容整体放大 `VSCODE_UI_SCALE`（1.25）倍：先按 1/倍数 排版再 `scale` 回来，元素占地不变。量终端字号要看 `.xterm-rows`，`.xterm` 上的是继承来的界面字号。
 - 改新元素的默认尺寸或位置时，要确认选中元素时左侧属性面板（`.App-menu__left`，右边缘约 211px）不挡住元素；自动化测试里「点空白处」的坐标也要跟着核对，不能落在元素或它的缩放手柄上。
+
+## 第 2 课的规则（白板 MCP、对话框、手机排版、hooks、routine、字体）
+
+功能代码：`api/mcp.ts`、`api/chat.ts`、`api/board.ts`、`api/font.ts`、`api/_lib/`（工具、hooks、存储、对话 agent）；`board-core/`（条目模型、排版、手机排版内核和五种方案）；`excalidraw-app/board/`（同步、对话框、字体、手机重排）；`scripts/nightly-report.mjs`（夜间日报）；`phone-lab/`、`fontlab/`（第 5、7 项的记录和报告）。
+
+**密钥**
+
+- MCP 每个客户端一把钥匙（Vercel 的 `MCP_KEYS`，本机 `~/.config/openlabs/mcp_keys.env`，权限 600）；模型钥匙 `MODEL_API_KEY`、`JEV_API_KEY` 只放服务端和本机 env 文件。都不打印、不进 Git、不写进命令行参数（用 `--env-file`、管道或 600 的临时文件）。
+- 一家的钥匙绝不发给另一家：设了 `MODEL_BASE_URL` 却没有 `MODEL_API_KEY` 就不调模型（`modelConfig` 返回 null），不能退回去用 AI Gateway 的凭据。
+- 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。
+
+**踩过的坑**
+
+- 对机器人提交（日报）和空提交，Vercel 的忽略构建要和「上一次成功部署」比（`VERCEL_GIT_PREVIOUS_SHA`），不能只比 `HEAD^`：否则一次空提交就让正式部署变成 Canceled（12-09 出过）。见 `vercel.json` 的 `ignoreCommand`。
+- 改了 Vercel 环境变量要重新部署才生效。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
+- 免费模型高峰期常回 429（智谱 1305 = 平台太忙，不是我们的并发）。对话框已有：按 Retry-After 重试两次、`CHAT_MODEL` 可写模型列表（前一个 429 就换下一个）、工具跑完后 429 就停下说明。换模型前先用同一句话实测几次（速度和画出来的条目都要看），不要凭感觉换。
+- 手机竖屏（≤600 px）上白板会按方案 R 重排（`excalidraw-app/board/phoneView.ts`）。**截手机排版的图要加 `?layout=original`**，否则各方案的结果又被 R 重排一遍，所有截图都长得像 R（12-09 出过，看基线那列才发现）。
+- 部署后的页面没有 `window.h`（只有开发模式有）。在预览 / 正式站上写自动化检查，用截图、请求记录或 DOM，不要等 `window.h`。
+- 第 5 项的公平性：五种方案只在「理解 + 规划」上不同，共用内核（`board-core/phone/kernel.ts`、`check.ts`）只由主会话改，改完所有方案统一重跑；`phone-lab/notes.txt` 只追加、不整理。
+- 自动化测试只用测试白板（`l2-*`、`phone-lab` 这类 id，不碰 `main`）；在云端机器上建的测试文件测完删掉（不碰 `hello.py`），测完停机并查一次状态确认是 stopped。
+- `phone-lab/*`、`fontlab/*`（README 除外）和 `reports/*` 是 agent / 机器人写的原文，Prettier 不格式化（见 `.eslintignore`）。
+- Codex 的 `exec` 模式会自动取消 MCP 调用，要加 `-c 'mcp_servers.board.default_tools_approval_mode="approve"'`；`kimi -p` 不能和 `--auto` 一起用。
