@@ -351,8 +351,12 @@ export const fontsForBoard = async (
 
 /** 参数或文件不对：继承 ToolError，说明原样给模型看（工具里）；HTTP 接口按 status 回 */
 export class FontError extends ToolError {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
