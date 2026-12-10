@@ -66,7 +66,7 @@ yarn fix             # Auto-fix formatting and linting issues
 
 - MCP 每个客户端一把钥匙（Vercel 的 `MCP_KEYS`，本机 `~/.config/openlabs/mcp_keys.env`，权限 600）；模型钥匙 `MODEL_API_KEY`、`JEV_API_KEY` 只放服务端和本机 env 文件。都不打印、不进 Git、不写进命令行参数（用 `--env-file`、管道或 600 的临时文件）。
 - 一家的钥匙绝不发给另一家：设了 `MODEL_BASE_URL` 却没有 `MODEL_API_KEY` 就不调模型（`modelConfig` 返回 null），不能退回去用 AI Gateway 的凭据。
-- 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。例外：12-10 用户同意对话框用智谱收费小模型，`CHAT_MODEL=glm-4.7-flashx,glm-4.7-flash,glm-4.5-flash`（收费的在前，429 或余额不足就换免费的）。
+- 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。例外：12-10 用户同意对话框用智谱收费小模型，`CHAT_MODEL=glm-4.5-air,glm-4.7-flash,glm-4.5-flash`（收费的在前，429 或余额不足就换免费的；约 0.009 元 / 次）。`glm-4.7-flashx` 早高峰第一轮要 35–76 秒，不要用；`glm-4-flashx-250414` 不调工具，不能用。
 
 **踩过的坑**
 
