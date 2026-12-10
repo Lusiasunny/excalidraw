@@ -66,13 +66,13 @@ yarn fix             # Auto-fix formatting and linting issues
 
 - MCP 每个客户端一把钥匙（Vercel 的 `MCP_KEYS`，本机 `~/.config/openlabs/mcp_keys.env`，权限 600）；模型钥匙 `MODEL_API_KEY`、`JEV_API_KEY` 只放服务端和本机 env 文件。都不打印、不进 Git、不写进命令行参数（用 `--env-file`、管道或 600 的临时文件）。
 - 一家的钥匙绝不发给另一家：设了 `MODEL_BASE_URL` 却没有 `MODEL_API_KEY` 就不调模型（`modelConfig` 返回 null），不能退回去用 AI Gateway 的凭据。
-- 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。
+- 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。例外：12-10 用户同意对话框用智谱收费小模型，`CHAT_MODEL=glm-4.7-flashx,glm-4.7-flash,glm-4.5-flash`（收费的在前，429 或余额不足就换免费的）。
 
 **踩过的坑**
 
-- 对机器人提交（日报）和空提交，Vercel 的忽略构建要和「上一次成功部署」比（`VERCEL_GIT_PREVIOUS_SHA`），不能只比 `HEAD^`：否则一次空提交就让正式部署变成 Canceled（12-09 出过）。见 `vercel.json` 的 `ignoreCommand`。
+- Vercel 的忽略构建在 `scripts/vercel-ignore.sh`（有单测）：要和「上一次成功部署」比（`VERCEL_GIT_PREVIOUS_SHA`），不能只比 `HEAD^`，否则一次空提交就让正式部署变成 Canceled（12-09 出过）；但重新部署同一个提交时两者相同、比出来必然没差别，要照常构建，否则改了环境变量永远用不上（12-10 出过）。
 - GitHub 定时任务不要排在整点：文档写明整点负载最高，定时会推迟、太忙时直接丢掉（12-09 排在 UTC 15:00 的日报一次都没跑，工作流本身是 active、手动触发成功）。日报现在排在 UTC 14:50。新加定时任务后要等第一次定时运行真的出现再算完成，手动触发只能证明流程能跑。
-- 改了 Vercel 环境变量要重新部署才生效。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
+- 改了 Vercel 环境变量要重新部署才生效：`vercel redeploy <当前正式部署的地址>`（同一个提交会照常构建）。不要用空提交，空提交会被忽略构建跳过。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
 - 免费模型高峰期常回 429（智谱 1305 = 平台太忙，不是我们的并发）。对话框已有：按 Retry-After 重试两次、`CHAT_MODEL` 可写模型列表（前一个 429 就换下一个）、工具跑完后 429 就停下说明。换模型前先用同一句话实测几次（速度和画出来的条目都要看），不要凭感觉换。
 - 手机竖屏（≤600 px）上白板会按方案 R 重排（`excalidraw-app/board/phoneView.ts`）。**截手机排版的图要加 `?layout=original`**，否则各方案的结果又被 R 重排一遍，所有截图都长得像 R（12-09 出过，看基线那列才发现）。
 - 部署后的页面没有 `window.h`（只有开发模式有）。在预览 / 正式站上写自动化检查，用截图、请求记录或 DOM，不要等 `window.h`。
