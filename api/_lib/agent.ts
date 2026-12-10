@@ -25,6 +25,16 @@ export const MAX_STEPS = 12;
 export const RETRY_429 = 2;
 /** 剩下的时间不到这么多就不再试，留给模型真正干活 */
 const RETRY_MIN_LEFT_MS = 15_000;
+/**
+ * 列表里还有下一个模型时，一次请求最多等这么久。收费小模型一轮一般 10～20 秒，
+ * 偶尔会卡住不回（12-10 正式站出过一次，等满 100 秒才报超时）：卡住就换下一个，别把时间耗光
+ */
+export const REQUEST_TIMEOUT_MS = 45_000;
+/** AbortSignal.timeout 取消的请求抛 DOMException（名字是 TimeoutError）；不用 instanceof，不同运行环境的 DOMException 不一定算 Error */
+export const isTimeout = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  (error as { name?: unknown }).name === "TimeoutError";
 const retryDelay = (res: Response, retry: number) => {
   const after = Number(res.headers.get("retry-after"));
   return Number.isFinite(after) && after > 0
@@ -188,9 +198,12 @@ export interface RunDialogOptions {
   deadline: number;
   /**
    * 模型名；可以写成逗号分隔的列表（例如 "glm-4.7-flash,glm-4.5-flash"）：
-   * 前一个回 429 就立刻换下一个，并在这次对话里一直用它；最后一个才按 Retry-After 等一等再试
+   * 前一个回 429 就立刻换下一个，并在这次对话里一直用它；最后一个才按 Retry-After 等一等再试。
+   * 还没执行过工具时，前一个超过 requestTimeoutMs 不回也换下一个
    */
   model?: string;
+  /** 列表里还有下一个模型时，一次请求最多等多久（毫秒），默认 REQUEST_TIMEOUT_MS；测试里调小 */
+  requestTimeoutMs?: number;
   store?: Store;
   fetchImpl?: typeof fetch;
 }
@@ -208,6 +221,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
   const startedAt = Date.now();
   const store = opts.store ?? redisStore;
   const models = modelList(opts.model);
+  const requestTimeout = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   let current = 0;
   const doFetch = opts.fetchImpl ?? fetch;
   const client = await connectBoard(store);
@@ -233,6 +247,51 @@ export const runDialog = async (opts: RunDialogOptions) => {
       ),
     ];
 
+    const timeLeft = () => opts.deadline - Date.now();
+    // 列表里还有下一个模型时，一次请求最多等 requestTimeoutMs，超时好换下一个；最后一个模型可以用完剩下的时间
+    const request = async () =>
+      doFetch(opts.url ?? GATEWAY_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await opts.token()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ...opts.extra,
+          model: models[current],
+          messages: history,
+          tools: modelTools,
+          max_tokens: 4000,
+          temperature: 0.2,
+        }),
+        signal: AbortSignal.timeout(
+          Math.max(
+            5_000,
+            current < models.length - 1
+              ? Math.min(requestTimeout, timeLeft())
+              : timeLeft(),
+          ),
+        ),
+      });
+    /** 发一次请求；还没执行过工具时超时就换下一个模型（剩的时间够的话）。执行过工具后的超时在下面收尾 */
+    const send = async (): Promise<Response> => {
+      for (;;) {
+        try {
+          return await request();
+        } catch (error) {
+          if (
+            !isTimeout(error) ||
+            steps > 0 ||
+            current >= models.length - 1 ||
+            timeLeft() < RETRY_MIN_LEFT_MS
+          ) {
+            throw error;
+          }
+          current++;
+        }
+      }
+    };
+
     for (;;) {
       if (Date.now() > opts.deadline) {
         opts.emit({
@@ -241,41 +300,35 @@ export const runDialog = async (opts: RunDialogOptions) => {
         });
         break;
       }
-      const request = async (model: string) =>
-        doFetch(opts.url ?? GATEWAY_URL, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${await opts.token()}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            ...opts.extra,
-            model,
-            messages: history,
-            tools: modelTools,
-            max_tokens: 4000,
-            temperature: 0.2,
-          }),
-          signal: AbortSignal.timeout(
-            Math.max(5_000, opts.deadline - Date.now()),
-          ),
-        });
-      let res = await request(models[current]);
-      // 列表里还有别的模型：429 就立刻换下一个，不等
-      while (res.status === 429 && current < models.length - 1) {
-        await res.body?.cancel().catch(() => undefined);
-        current++;
-        res = await request(models[current]);
-      }
-      // 429 多半是模型服务一时太忙（免费模型常见），过一两秒就好：时间够就再试，最多两次
-      for (let retry = 1; res.status === 429 && retry <= RETRY_429; retry++) {
-        const wait = retryDelay(res, retry);
-        if (opts.deadline - Date.now() < wait + RETRY_MIN_LEFT_MS) {
+      let res: Response;
+      try {
+        res = await send();
+        // 列表里还有别的模型：429 就立刻换下一个，不等
+        while (res.status === 429 && current < models.length - 1) {
+          await res.body?.cancel().catch(() => undefined);
+          current++;
+          res = await send();
+        }
+        // 429 多半是模型服务一时太忙（免费模型常见），过一两秒就好：时间够就再试，最多两次
+        for (let retry = 1; res.status === 429 && retry <= RETRY_429; retry++) {
+          const wait = retryDelay(res, retry);
+          if (timeLeft() < wait + RETRY_MIN_LEFT_MS) {
+            break;
+          }
+          await res.body?.cancel().catch(() => undefined);
+          await new Promise((r) => setTimeout(r, wait));
+          res = await send();
+        }
+      } catch (error) {
+        if (isTimeout(error) && steps > 0) {
+          // 工具已经跑过了（白板多半已经改好），只是模型迟迟不回下一轮：停下来说明，不当成失败
+          opts.emit({
+            type: "text",
+            text: "模型这会儿回得太慢，先停在这里。上面列出的工具都已经执行完，白板上的改动都保留了。",
+          });
           break;
         }
-        await res.body?.cancel().catch(() => undefined);
-        await new Promise((r) => setTimeout(r, wait));
-        res = await request(models[current]);
+        throw error;
       }
       if (res.status === 429 && steps > 0) {
         // 工具已经跑过了（白板多半已经改好），只是下一轮要不到模型：停下来说明，不当成失败

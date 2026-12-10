@@ -422,6 +422,101 @@ describe("modelConfig", () => {
     expect(modelList(" , ")).toEqual([DEFAULT_MODEL]);
   });
 
+  // 超时：fetch 被 AbortSignal.timeout 取消时，抛的是名为 TimeoutError 的错误
+  const timedOut = () =>
+    Promise.reject(new DOMException("timed out", "TimeoutError"));
+  // Response 的内容只能读一次：每次要新的
+  const writeHeading = () =>
+    reply({
+      tool_calls: [
+        {
+          id: "c1",
+          type: "function",
+          function: {
+            name: "board_write",
+            arguments: JSON.stringify({
+              items: [{ id: "h", type: "heading", text: "标题" }],
+            }),
+          },
+        },
+      ],
+    });
+
+  it("switches to the next model when one times out before any tool ran", async () => {
+    const sent: string[] = [];
+    const answers = [writeHeading(), reply({ content: "好了" })];
+    const impl = (async (_url: string, init: RequestInit) => {
+      const { model } = JSON.parse(String(init.body));
+      sent.push(model);
+      return model === "slow" ? timedOut() : answers.shift();
+    }) as unknown as typeof fetch;
+    const events: AgentEvent[] = [];
+    await runDialog({
+      boardId: "b15",
+      messages: [{ role: "user", content: "hi" }],
+      emit: (e) => events.push(e),
+      token: async () => "k",
+      deadline: Date.now() + 60_000,
+      model: "slow,steady",
+      store: memoryStore(),
+      fetchImpl: impl,
+    });
+    expect(sent).toEqual(["slow", "steady", "steady"]);
+    expect(events.find((e) => e.type === "done")).toMatchObject({
+      model: "steady",
+    });
+    expect(events.find((e) => e.type === "text")).toMatchObject({
+      text: "好了",
+    });
+  });
+
+  it("stops politely when the model times out after tools already ran", async () => {
+    const sent: string[] = [];
+    const impl = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)).model);
+      return sent.length === 1 ? writeHeading() : timedOut();
+    }) as unknown as typeof fetch;
+    const events: AgentEvent[] = [];
+    const store = memoryStore();
+    await runDialog({
+      boardId: "b16",
+      messages: [{ role: "user", content: "hi" }],
+      emit: (e) => events.push(e),
+      token: async () => "k",
+      deadline: Date.now() + 60_000,
+      model: "paid,free",
+      store,
+      fetchImpl: impl,
+    });
+    // 白板已经改好：不再换模型多等一轮，直接说明
+    expect(sent).toEqual(["paid", "paid"]);
+    expect(events.map((e) => e.type)).toEqual([
+      "step",
+      "board",
+      "text",
+      "done",
+    ]);
+    expect(events.find((e) => e.type === "text")).toMatchObject({
+      text: expect.stringContaining("太慢"),
+    });
+    expect((await store.readBoard("b16"))?.items).toHaveLength(1);
+  });
+
+  it("still reports a timeout when the last model times out before any tool ran", async () => {
+    await expect(
+      runDialog({
+        boardId: "b17",
+        messages: [{ role: "user", content: "hi" }],
+        emit: () => undefined,
+        token: async () => "k",
+        deadline: Date.now() + 60_000,
+        model: "only",
+        store: memoryStore(),
+        fetchImpl: timedOut as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
   it("reads MODEL_EXTRA_BODY and refuses one that is not a JSON object", () => {
     expect(
       modelConfig(

@@ -18,6 +18,7 @@ import { z } from "zod";
 import {
   DEFAULT_MODEL,
   GatewayError,
+  isTimeout,
   modelConfig,
   runDialog,
 } from "./_lib/agent.js";
@@ -91,7 +92,7 @@ export async function POST(request: Request) {
         const message =
           error instanceof GatewayError
             ? error.message
-            : error instanceof Error && error.name === "TimeoutError"
+            : isTimeout(error)
             ? "模型响应超时，请再试一次"
             : "对话出错了，请再试一次";
         // 只记错误类型和状态，不记口令、不记对话内容
