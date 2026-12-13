@@ -117,7 +117,8 @@ const requestPreview = async (): Promise<Preview> => {
       signal: AbortSignal.timeout(65_000),
     });
   } catch {
-    throw new VSCodeApiError(0, "连不上后端，请检查网络后重试");
+    // status 0 = 请求没拿到任何回应（断网、代理没就绪、65 秒超时）。元素会在网络恢复后自动重连
+    throw new VSCodeApiError(0, "连不上后端，请检查网络");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || typeof data.url !== "string") {
@@ -137,6 +138,10 @@ const requestPreview = async (): Promise<Preview> => {
  * 后端会重新开机、启动 code-server、换新链接。
  */
 export const fetchPreview = ({ force = false } = {}): Promise<Preview> => {
+  if (force) {
+    // 点了重试 / 重新连接，说明手上的链接不能用了：之后自动重连（不带 force）也不能再拿它
+    cachedPreview = null;
+  }
   if (
     !force &&
     cachedPreview &&

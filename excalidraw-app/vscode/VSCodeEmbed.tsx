@@ -1,6 +1,7 @@
 /**
  * VS Code 元素里显示的内容：顶部标题栏（提示 + 重新连接），下面是 code-server 的 iframe。
  * 打开时向后端要新的预览链接；链接只在内存里，不进白板数据。
+ * 请求没到后端（断网、代理没就绪）时不停在报错上：网络恢复后自动重连。
  *
  * Excalidraw 的嵌入元素没激活时整块不接收鼠标事件（点中间才激活）。
  * 这里让标题栏始终「透传」给画布（按住标题栏就能拖动元素），
@@ -23,7 +24,17 @@ type ViewState =
   | { status: "loading"; startedAt: number }
   | { status: "ready"; url: string }
   | { status: "needKey"; wrongKey: boolean }
-  | { status: "error"; message: string };
+  // network：请求没拿到任何回应（断网、代理没就绪）。只有这种错误会自动重连；
+  // 后端回了错误（额度用完、OpenLabs 出错等）不自动重试，免得反复开机。retrying：自动重连正在试
+  | { status: "error"; message: string; network: boolean; retrying?: boolean };
+
+// 连不上后端时自动重连：3、6、12、24 秒后各试一次，之后每 30 秒一次；
+// 网络恢复（online 事件）、切回这个标签页时马上试。标签页看不见时不试，免得没人看时开机占额度
+const RETRY_FIRST_MS = 3_000;
+const RETRY_MAX_MS = 30_000;
+// 自动重连时先不换成「正在启动」：断网时请求马上失败，来回切换会闪。
+// 过了这么久还没失败，说明请求到了后端（可能在开机），再显示「正在启动」和秒数
+const QUIET_MS = 1_500;
 
 const clickable: CSSProperties = { pointerEvents: "auto" };
 
@@ -189,8 +200,20 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
   viewRef.current = view;
   const mountedRef = useRef(true);
 
-  const connect = useCallback(async (force: boolean) => {
-    setView({ status: "loading", startedAt: Date.now() });
+  /** quiet：自动重连用，先留在出错画面显示「正在重连…」，QUIET_MS 后还没结果才换成「正在启动」 */
+  const connect = useCallback(async (force: boolean, quiet = false) => {
+    const startedAt = Date.now();
+    let loadingTimer = 0;
+    if (quiet) {
+      setView((v) => (v.status === "error" ? { ...v, retrying: true } : v));
+      loadingTimer = window.setTimeout(() => {
+        if (mountedRef.current) {
+          setView({ status: "loading", startedAt });
+        }
+      }, QUIET_MS);
+    } else {
+      setView({ status: "loading", startedAt });
+    }
     try {
       const { url } = await fetchPreview({ force });
       if (mountedRef.current) {
@@ -207,10 +230,49 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
           status: "error",
           message:
             error instanceof VSCodeApiError ? error.message : "出错了，请重试",
+          network: error instanceof VSCodeApiError && error.status === 0,
         });
       }
+    } finally {
+      window.clearTimeout(loadingTimer);
     }
   }, []);
+
+  // 连不上后端时自动重连（见 RETRY_FIRST_MS）。不带 force：链接缓存在点「重试」时已清掉，
+  // 而几个元素都在重连时，第一个连上后其余的直接用它拿到的链接，不会各自开一次
+  const retriesRef = useRef(0);
+  useEffect(() => {
+    if (view.status === "ready") {
+      retriesRef.current = 0;
+    }
+    if (view.status !== "error" || !view.network || view.retrying) {
+      return;
+    }
+    const retry = () => {
+      if (document.hidden) {
+        return;
+      }
+      retriesRef.current++;
+      connect(false, true);
+    };
+    const onVisible = () => {
+      if (!document.hidden) {
+        retry();
+      }
+    };
+    const delay = Math.min(
+      RETRY_MAX_MS,
+      RETRY_FIRST_MS * 2 ** Math.min(retriesRef.current, 4),
+    );
+    const timer = window.setTimeout(retry, delay);
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [view, connect]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -270,6 +332,11 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
           {view.status === "error" && (
             <div style={styles.message}>
               <div>{view.message}</div>
+              {view.network && (
+                <div style={styles.muted}>
+                  {view.retrying ? "正在重连…" : "网络恢复后会自动重连"}
+                </div>
+              )}
               <button
                 type="button"
                 style={styles.button}
