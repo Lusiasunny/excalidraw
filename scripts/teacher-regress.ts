@@ -170,6 +170,13 @@ const main = async () => {
 
   // ── 第 1 项：对话框（真调一次模型） ──
   await step("对话框", async () => {
+    // 先清空测试白板：上一次留下的条目还在时，模型会说「已经写好了」不再写（12-15 出过），
+    // 这一项就测不出这次有没有写
+    await mcpClient({
+      url: `${SITE}/api/mcp`,
+      key: mcpKey,
+      fetchImpl: fetchSite,
+    })("board_clear", { boardId: "l2-regress-chat" });
     const t0 = Date.now();
     const res = await fetchSite(`${SITE}/api/chat`, {
       method: "POST",
@@ -198,7 +205,12 @@ const main = async () => {
       res.status === 200 && wrote && !!done && b.items.length >= 4,
       `${((Date.now() - t0) / 1000).toFixed(1)} s，${
         b.items.length
-      } 个条目，模型 ${done?.model ?? "-"}`,
+      } 个条目，模型 ${done?.model ?? "-"}，调用 ${
+        events
+          .filter((e) => e.type === "step")
+          .map((e) => `${e.tool}${e.ok ? "" : "✗"}`)
+          .join("、") || "无"
+      }`,
     );
   });
 
