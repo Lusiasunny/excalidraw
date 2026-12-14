@@ -188,6 +188,47 @@ describe("识题", () => {
     ).rejects.toMatchObject({
       status: 422,
     });
+    // 读不出来时马上重读，不等第二份的等待时间；只重读一次
+    expect(bad.calls.filter((c) => c.kind === "recognize")).toHaveLength(2);
+  });
+  it("第一份请求慢（12-15 实测 35 秒）：等一会儿再发一份，用先回来的，慢的那份取消", async () => {
+    const { fetchImpl: fast } = fakeModels("M3");
+    let n = 0;
+    let firstAborted = false;
+    const fetchImpl = ((url: string, init: RequestInit) => {
+      n++;
+      if (n > 1) {
+        return fast(url, init);
+      }
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          firstAborted = true;
+          reject(new Error("aborted"));
+        });
+      });
+    }) as unknown as Fetch;
+    const t0 = Date.now();
+    const r = await recognize("data:image/jpeg;base64,AAAA", {
+      ...ctxFor(fetchImpl),
+      hedgeMs: 30,
+    });
+    expect(r.problem.text).toBe(R.M3.text.trim());
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(n).toBe(2);
+    expect(firstAborted).toBe(true);
+  });
+  it("模型都忙（429）不多发一份，直接报错", async () => {
+    const { fetchImpl, calls } = fakeModels("M1", {
+      recognize: () => ({ status: 429 }),
+    });
+    await expect(
+      recognize("data:image/jpeg;base64,AAAA", ctxFor(fetchImpl)),
+    ).rejects.toMatchObject({ status: 429 });
+    // 列表里两个模型各一次（前一个 429 换下一个），没有第二份
+    expect(calls.map((c) => c.model)).toEqual([
+      "glm-4.6v",
+      "glm-4.1v-thinking-flash",
+    ]);
   });
 });
 

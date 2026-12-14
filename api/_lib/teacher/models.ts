@@ -216,6 +216,58 @@ export const callModels = async (
   throw lastErr ?? new ModelError("没有可用的模型（时间不够了）", 504);
 };
 
+/**
+ * 同一个请求最多发两份，谁先成功用谁，另一份取消。
+ * 第二份在 delayMs 后还没结果时发；第一份失败、而且 again(错误) 为真时马上发（不等 delayMs）。
+ * 两份都失败就抛后失败的那个错误。
+ */
+export const hedged = <T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  delayMs: number,
+  again: (e: unknown) => boolean,
+): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const ctrls: AbortController[] = [];
+    let pending = 0;
+    let done = false;
+    const start = () => {
+      const ctrl = new AbortController();
+      ctrls.push(ctrl);
+      pending++;
+      run(ctrl.signal).then(
+        (v) => {
+          pending--;
+          if (!done) {
+            done = true;
+            clearTimeout(timer);
+            ctrls.forEach((c) => c !== ctrl && c.abort());
+            resolve(v);
+          }
+        },
+        (e) => {
+          pending--;
+          if (done) {
+            return;
+          }
+          if (ctrls.length < 2 && again(e)) {
+            start();
+          } else if (!pending) {
+            done = true;
+            clearTimeout(timer);
+            reject(e);
+          }
+        },
+      );
+    };
+    start();
+    // 回调都在 run 的结果出来之后才执行，那时 timer 已经有值
+    const timer = setTimeout(() => {
+      if (!done && ctrls.length < 2) {
+        start();
+      }
+    }, delayMs);
+  });
+
 /** 读 OpenAI 兼容的流式响应（data: {...} 一行一个），每多 400 个字检查一次 guard */
 const readStream = async (
   body: ReadableStream<Uint8Array>,

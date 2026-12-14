@@ -31,7 +31,7 @@ import {
 } from "../../../board-core/lesson/verify.js";
 import { nearlyEqual } from "../../../board-core/figure/expr.js";
 
-import { callModels, MODELS, ModelError } from "./models.js";
+import { callModels, hedged, MODELS, ModelError } from "./models.js";
 import {
   choicePrompt,
   figureFixPrompt,
@@ -65,6 +65,8 @@ interface Ctx {
   deadline: number;
   fetchImpl?: Fetch;
   emit?: (e: PlanEvent) => void;
+  /** 识题第二份请求的等待时间（测试用；默认 RECOGNIZE_HEDGE_MS） */
+  hedgeMs?: number;
 }
 
 const labelsOf = (r: Recognized) =>
@@ -73,6 +75,46 @@ const labelsOf = (r: Recognized) =>
 // ─────────────────────────── 识题 ───────────────────────────
 
 const SUBJECTS = ["数学", "物理", "化学"];
+
+/**
+ * 识题偶尔要等很久：12-15 预览测试 10 次里 glm-4.6v 有 3 次用了 15、20、35 秒，其余 4–5 秒，
+ * 慢的夹在快的中间（单个请求排队慢，不是一段时间都慢）。所以 8 秒还没读出来，就把同样的请求
+ * 再发一份，谁先读出题目用谁、另一份取消（只有慢的那几次多花一次识题的钱）。
+ * 第一份读不出题目（实测偶尔在 JSON 里夹解释，P3）就马上发第二份，等于原来的「重读一次」。
+ */
+const RECOGNIZE_HEDGE_MS = 8_000;
+
+const toRecognized = (v: Partial<Recognized>): Recognized => {
+  const subject = (
+    SUBJECTS.includes(String(v.subject)) ? v.subject : guessSubject(v.text!)
+  ) as Recognized["subject"];
+  const fig = v.figure && typeof v.figure === "object" ? v.figure : null;
+  return {
+    subject,
+    text: v.text!.trim(),
+    figure: fig
+      ? {
+          kind: String(fig.kind ?? ""),
+          labels: Array.isArray(fig.labels)
+            ? fig.labels
+                .map((l) =>
+                  typeof l === "string"
+                    ? { text: l }
+                    : {
+                        text: String(l?.text ?? ""),
+                        what: l?.what ? String(l.what) : undefined,
+                      },
+                )
+                .filter((l) => l.text)
+            : [],
+          objects: Array.isArray(fig.objects) ? fig.objects.map(String) : [],
+          relations: Array.isArray(fig.relations)
+            ? fig.relations.map(String)
+            : [],
+        }
+      : null,
+  };
+};
 
 export const recognize = async (
   imageDataUrl: string,
@@ -88,58 +130,27 @@ export const recognize = async (
     },
   ];
   const t0 = Date.now();
-  let lastWhy = "";
-  // 实测偶尔在 JSON 里夹解释（P3），重读一次
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const once = async (signal: AbortSignal) => {
     const r = await callModels(ctx.ep, MODELS.recognize(), messages, {
       deadline: ctx.deadline,
       timeoutMs: 45_000,
       maxTokens: 4096,
       temperature: 0.1,
       fetchImpl: ctx.fetchImpl,
+      signal,
     });
     const j = parseModelJson<Partial<Recognized>>(r.content);
-    if (j.ok && typeof j.value.text === "string" && j.value.text.trim()) {
-      const v = j.value;
-      const subject = (
-        SUBJECTS.includes(String(v.subject)) ? v.subject : guessSubject(v.text!)
-      ) as Recognized["subject"];
-      const fig = v.figure && typeof v.figure === "object" ? v.figure : null;
-      return {
-        problem: {
-          subject,
-          text: v.text!.trim(),
-          figure: fig
-            ? {
-                kind: String(fig.kind ?? ""),
-                labels: Array.isArray(fig.labels)
-                  ? fig.labels
-                      .map((l) =>
-                        typeof l === "string"
-                          ? { text: l }
-                          : {
-                              text: String(l?.text ?? ""),
-                              what: l?.what ? String(l.what) : undefined,
-                            },
-                      )
-                      .filter((l) => l.text)
-                  : [],
-                objects: Array.isArray(fig.objects)
-                  ? fig.objects.map(String)
-                  : [],
-                relations: Array.isArray(fig.relations)
-                  ? fig.relations.map(String)
-                  : [],
-              }
-            : null,
-        },
-        model: r.model,
-        ms: Date.now() - t0,
-      };
+    if (!(j.ok && typeof j.value.text === "string" && j.value.text.trim())) {
+      throw new ModelError(`没读出题目（${j.ok ? "没有题干" : j.why}）`, 422);
     }
-    lastWhy = j.ok ? "没有题干" : j.why;
-  }
-  throw new ModelError(`没读出题目（${lastWhy}）`, 422);
+    return { problem: toRecognized(j.value), model: r.model };
+  };
+  const r = await hedged(
+    once,
+    ctx.hedgeMs ?? RECOGNIZE_HEDGE_MS,
+    (e) => e instanceof ModelError && e.status === 422,
+  );
+  return { ...r, ms: Date.now() - t0 };
 };
 
 const guessSubject = (t: string) =>
