@@ -392,6 +392,13 @@ const run = async (id: string, mode: string): Promise<RunResult> => {
       await sleep(150);
     }
     res.frames = await stopFrames(page);
+    // 测试方案 5.2 第 13 条：整节课帧 p95 ≤ 17 ms，没有超过 50 ms 的帧
+    const fr = res.frames as { p95: number; over50: number; slow: string };
+    if (fr.p95 > 17 || fr.over50 > 0) {
+      res.errors.push(
+        `帧：p95 ${fr.p95} ms，超过 50 ms ${fr.over50} 帧 ${fr.slow}`,
+      );
+    }
     res.ms.lesson = Date.now() - tStart;
     if (phone) {
       const cdp = await ctx.newCDPSession(page);

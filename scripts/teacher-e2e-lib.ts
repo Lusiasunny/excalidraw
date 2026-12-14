@@ -98,8 +98,12 @@ export const tryAnswer = (page: Page) =>
     return t?.player.doc?.tryIt?.answer ?? "";
   });
 
-export const startFrames = (page: Page) =>
-  page.evaluate(() => {
+/** noteMs：多长的帧记下「当时在干什么」（默认 50 ms；查接近 50 ms 的帧时设 FRAME_NOTE_MS） */
+export const startFrames = (
+  page: Page,
+  noteMs = Number(process.env.FRAME_NOTE_MS) || 50,
+) =>
+  page.evaluate((noteMs) => {
     const w = window as unknown as {
       __frames: number[];
       __framesOn: boolean;
@@ -114,7 +118,7 @@ export const startFrames = (page: Page) =>
     w.__slow = [];
     let last = performance.now();
     const loop = (t: number) => {
-      if (t - last > 50) {
+      if (t - last > noteMs) {
         const st = w.__teacher?.player.getState();
         w.__slow.push(
           `${Math.round(t - last)}ms@${st?.status ?? "?"}#${st?.step ?? "?"}`,
@@ -127,7 +131,48 @@ export const startFrames = (page: Page) =>
       }
     };
     requestAnimationFrame(loop);
-  });
+    // 长动画帧（Chrome 的 long-animation-frame）：卡的那一帧时间花在哪段脚本、还是花在绘制上
+    const lw = window as unknown as { __loaf: string[] };
+    lw.__loaf = [];
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as Array<{
+          duration: number;
+          startTime: number;
+          renderStart: number;
+          styleAndLayoutStart: number;
+          scripts: Array<{
+            duration: number;
+            invoker: string;
+            sourceFunctionName: string;
+            sourceURL: string;
+          }>;
+        }>) {
+          if (e.duration <= noteMs) {
+            continue;
+          }
+          const render = e.renderStart
+            ? Math.round(e.startTime + e.duration - e.renderStart)
+            : 0;
+          const top = [...e.scripts]
+            .sort((a, b) => b.duration - a.duration)
+            .slice(0, 2)
+            .map(
+              (x) =>
+                `${x.invoker}/${x.sourceFunctionName || "?"}@${
+                  (x.sourceURL.split("/").pop() ?? "").split("?")[0]
+                } ${Math.round(x.duration)}ms`,
+            )
+            .join("；");
+          lw.__loaf.push(
+            `${Math.round(e.duration)}ms（绘制 ${render}ms）${top}`,
+          );
+        }
+      }).observe({ type: "long-animation-frame", buffered: false });
+    } catch {
+      // 不支持就算了
+    }
+  }, noteMs);
 
 export const stopFrames = (page: Page) =>
   page.evaluate(() => {
@@ -147,6 +192,8 @@ export const stopFrames = (page: Page) =>
       max: Math.round(d[d.length - 1] ?? 0),
       over50: d.filter((x) => x > 50).length,
       slow: w.__slow.join(" "),
+      loaf:
+        (window as unknown as { __loaf?: string[] }).__loaf?.join(" | ") ?? "",
       tex: performance
         .getEntriesByName("teacher:tex")
         .map((x) => Math.round(x.duration))

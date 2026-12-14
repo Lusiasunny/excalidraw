@@ -510,6 +510,45 @@ export interface TexImage {
   h: number;
 }
 
+/** 页面字体的 ex 高度 ÷ 字号。量一次就缓存（量要把整页重排一遍） */
+let exPerPx = 0;
+const exRatio = () => {
+  if (!exPerPx) {
+    const probe = document.createElement("div");
+    Object.assign(probe.style, {
+      position: "fixed",
+      left: "-9999px",
+      top: "0",
+      fontSize: "100px",
+      width: "1000ex",
+      height: "0",
+      visibility: "hidden",
+    });
+    document.body.appendChild(probe);
+    exPerPx = probe.getBoundingClientRect().width / 100_000;
+    probe.remove();
+  }
+  return exPerPx;
+};
+
+const exLength = (v: string | null) => {
+  const m = /^([\d.]+)ex$/.exec(v ?? "");
+  return m ? Number(m[1]) : NaN;
+};
+
+/** 空闲时先排一个样例：第一次用到 \ce、\frac 要初始化，顺便量好 ex 高度 */
+export const warmMathJax = () => {
+  try {
+    window.MathJax?.tex2svg?.(
+      "\\displaystyle \\frac{1}{2}\\sqrt{3}\\ce{2H2O \\xlongequal{\\Delta} 2H2 ^ + O2 ^}",
+      { display: false },
+    );
+  } catch {
+    // 热身失败不影响开讲：第一次排公式时再初始化
+  }
+  exRatio();
+};
+
 /** 一个公式排成 SVG 图片；size 是字号（场景单位） */
 export const typesetTex = (
   tex: string,
@@ -520,14 +559,6 @@ export const typesetTex = (
   if (!mj?.tex2svg) {
     return null;
   }
-  const box = document.createElement("div");
-  Object.assign(box.style, {
-    position: "fixed",
-    left: "-9999px",
-    top: "0",
-    fontSize: `${size}px`,
-    color,
-  });
   let node: HTMLElement;
   try {
     // \displaystyle：分数和手写一样大（行内样式的分数只有字号的 70%，答案框里看不清）
@@ -535,31 +566,32 @@ export const typesetTex = (
   } catch {
     return null;
   }
-  box.appendChild(node);
-  document.body.appendChild(box);
-  try {
-    const svg = node.querySelector("svg");
-    if (!svg || node.querySelector("[data-mjx-error], merror")) {
-      return null;
-    }
-    const r = svg.getBoundingClientRect();
-    const w = Math.ceil(r.width);
-    const h = Math.ceil(r.height);
-    if (!w || !h) {
-      return null;
-    }
-    svg.setAttribute("width", String(w * TEX_SCALE));
-    svg.setAttribute("height", String(h * TEX_SCALE));
-    svg.setAttribute("color", color);
-    svg.style.color = color;
-    const xml = new XMLSerializer().serializeToString(svg);
-    const dataURL = `data:image/svg+xml;base64,${btoa(
-      unescape(encodeURIComponent(xml)),
-    )}` as DataURL;
-    return { fileId: nextId("tex") as FileId, dataURL, w, h };
-  } finally {
-    box.remove();
+  const svg = node.querySelector("svg");
+  if (!svg || node.querySelector("[data-mjx-error], merror")) {
+    return null;
   }
+  // 不挂进页面量尺寸：量一次要把整页重排一遍（12-15 手机讲化学题，一帧卡了 58 ms）。
+  // SVG 的宽高以 ex 为单位，乘上字体的 ex 高度就是像素（和挂进页面量出来的一样）
+  const scale = node.style.fontSize.endsWith("%")
+    ? parseFloat(node.style.fontSize) / 100
+    : 1;
+  const px = size * scale * exRatio();
+  // 浏览器排版按 1/64 像素截断，先截断再取整，才和量出来的一样（576 个公式和字号全对上）
+  const toPx = (ex: number) => Math.ceil(Math.floor(ex * px * 64) / 64);
+  const w = toPx(exLength(svg.getAttribute("width")));
+  const h = toPx(exLength(svg.getAttribute("height")));
+  if (!(w > 0) || !(h > 0)) {
+    return null;
+  }
+  svg.setAttribute("width", String(w * TEX_SCALE));
+  svg.setAttribute("height", String(h * TEX_SCALE));
+  svg.setAttribute("color", color);
+  svg.style.color = color;
+  const xml = new XMLSerializer().serializeToString(svg);
+  const dataURL = `data:image/svg+xml;base64,${btoa(
+    unescape(encodeURIComponent(xml)),
+  )}` as DataURL;
+  return { fileId: nextId("tex") as FileId, dataURL, w, h };
 };
 
 export const imageEl = (

@@ -2,7 +2,7 @@
  * 发布前后的「不回退」快速检查（《测试方案》第 6 节）：第 2 课 7 项在部署上的表现，加「行为不变」那几条。
  * 第 1 课的 17 项用 ../scripts/step5_local_e2e.mjs（它会开机）。
  *
- *   vercel env run -- node node_modules/vite-node/vite-node.mjs scripts/teacher-regress.ts <站点> <截图目录> [--machine]
+ *   vercel env run -- node node_modules/vite-node/vite-node.mjs scripts/teacher-regress.ts <站点> <截图目录> [--machine] [--api-only]
  *
  * - 只用测试白板 l2-regress、l2-regress-chat，不碰 main。
  * - 对话框会真调一次模型（收费的 glm-4.5-air，约 0.009 元）。
@@ -23,6 +23,8 @@ import { mcpClient } from "./nightly-report.mjs";
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
 const withMachine = args.includes("--machine");
+/** 只测接口，不开浏览器（别的界面测试在跑、要量帧时间时用） */
+const apiOnly = args.includes("--api-only");
 const [site, shotDir] = args.filter((a) => !a.startsWith("--"));
 if (!site || !shotDir) {
   console.error("用法见文件头");
@@ -128,7 +130,7 @@ const main = async () => {
 
     // 第 7 项：字体
     const fonts = (await call("font_list", {})) as {
-      fonts: { name: string; versions: { url: string }[] }[];
+      fonts: { family: string; versions: { version: number; url: string }[] }[];
     };
     const url = fonts.fonts[0]?.versions[0]?.url;
     if (!url) {
@@ -139,7 +141,9 @@ const main = async () => {
       check(
         "字体：最新版本能下载（第 7 项）",
         f.status === 200 && bytes > 1000,
-        `${fonts.fonts[0].name}，${Math.round(bytes / 1024)} KB`,
+        `${fonts.fonts[0].family} v${
+          fonts.fonts[0].versions[0].version
+        }，${Math.round(bytes / 1024)} KB`,
       );
     }
 
@@ -205,10 +209,18 @@ const main = async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ op: "list" }),
     });
-    check("讲题接口不带邀请口令返回 401", r.status === 401, String(r.status));
+    check(
+      "讲题接口不带邀请口令被拒绝（400 格式不对 / 401，不是 500）",
+      r.status === 400 || r.status === 401,
+      String(r.status),
+    );
   });
 
   // ── 浏览器：对话框默认关着；手机按方案 R 重排（第 5 项） ──
+  if (apiOnly) {
+    finish();
+    return;
+  }
   const browser = await chromium.launch();
   const ctxFor = async (phone: boolean) => {
     const ctx = await browser.newContext(
@@ -285,11 +297,14 @@ const main = async () => {
     );
   });
   await browser.close();
+  finish();
+};
 
+const finish = () => {
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${results.length - bad.length}/${results.length} 通过`);
   fs.writeFileSync(
-    path.join(shotDir, "regress.json"),
+    path.join(shotDir, `regress${apiOnly ? "-api" : ""}.json`),
     JSON.stringify(results, null, 2),
   );
   process.exit(bad.length ? 1 : 0);

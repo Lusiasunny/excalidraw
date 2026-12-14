@@ -27,7 +27,7 @@ import { planFigure } from "../../board-core/lesson/figrules";
 import { plainText } from "../../board-core/teach/write";
 
 import { api, ApiError, EventLog, planLesson, takeInvite } from "./api";
-import { Board, loadMathJax } from "./board";
+import { Board, loadMathJax, warmMathJax } from "./board";
 import { downscale, imageFromPaste, loadPhoto, savePhoto } from "./photo";
 import { Player, STATUS_TEXT } from "./player";
 import { TESTING } from "./testKnob";
@@ -453,15 +453,24 @@ const preloadMathJax = () => {
     return;
   }
   mathJaxQueued = true;
-  const load = () => void loadMathJax().catch(() => {});
   const w = window as Window & {
     requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
   };
-  if (w.requestIdleCallback) {
-    w.requestIdleCallback(load, { timeout: 2000 });
-  } else {
-    window.setTimeout(load, 800);
-  }
+  const idle = (cb: () => void) => {
+    if (w.requestIdleCallback) {
+      w.requestIdleCallback(cb, { timeout: 2000 });
+    } else {
+      window.setTimeout(cb, 800);
+    }
+  };
+  // 加载和热身分两次空闲做，各占一小段
+  idle(
+    () =>
+      void loadMathJax().then(
+        () => idle(warmMathJax),
+        () => {},
+      ),
+  );
 };
 
 function Recognizing(props: {

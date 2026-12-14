@@ -83,7 +83,7 @@ export const STATUS_TEXT: Record<Status, string> = {
   planning: "老师在想怎么讲…",
   speaking: "正在讲",
   paused: "已暂停，等你提问",
-  answering: "正在想怎么回答…",
+  answering: "在回答你的问题…",
   trying: "等你作答",
   done: "讲完了",
   error: "出错了",
