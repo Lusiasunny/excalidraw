@@ -69,6 +69,10 @@
     {
       "source": "/excalidraw-plus-export",
       "destination": "/index.html"
+    },
+    {
+      "source": "/teacher",
+      "destination": "/index.html"
     }
   ],
   "functions": {
@@ -80,6 +84,10 @@
     },
     "api/chat.ts": {
       "maxDuration": 120
+    },
+    "api/lesson.ts": {
+      "maxDuration": 120,
+      "includeFiles": "api/_lib/teacher/data/**"
     }
   },
   "framework": null,

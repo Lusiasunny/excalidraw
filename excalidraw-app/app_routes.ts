@@ -8,4 +8,6 @@
  */
 export const APP_ROUTES = {
   excalidrawPlusExport: "/excalidraw-plus-export",
+  /** AI 讲题（按需加载 excalidraw-app/teacher/，其他路径不受影响）；状态放在查询参数里，没有子路径 */
+  teacher: "/teacher",
 } as const;

@@ -1,0 +1,687 @@
+/**
+ * 识题和备课：照片 → 题目；题目 → 图程序 + 讲解脚本（已验算）。
+ *
+ * 备课的顺序（技术方案 1.1 节，按 12-14 实测改）：
+ * 1. 图和解题同时开始。物理化学的图按规则选模板：斜面、光具座、实验装置直接由规则写出图程序，
+ *    杠杆、电路让快模型填参数；数学图要用解出来的答案，等解题完成后再画。
+ * 2. 解题：两个模型同时跑（免费的思考模型和收费的 glm-4.6v），以 glm-4.6v 为准（实测 10/10）；
+ *    它失败了、或开始 50 秒还没好，才用免费模型通过验算的那份。流式读，模型卡住（同一段连着重复）就停。
+ *    只缺几问的答案就追问那几问；算错、配平错就把错误发回去重写一次；两份都不能讲就报错，不拿乱的去讲。
+ * 3. 图程序过内核检查，不过就把错误和改法发回去改一次；还不过就退回到用照片。
+ * 4. 标注由程序按脚本定；你来试：有数值的挖空，没有数值的另调一次快模型出选择题（程序检查选项）。
+ */
+
+import { buildFigure, measure } from "../../../board-core/figure/index.js";
+import { planFigure } from "../../../board-core/lesson/figrules.js";
+import { parseModelJson } from "../../../board-core/lesson/json.js";
+import { attachMarks } from "../../../board-core/lesson/marks.js";
+import {
+  countParts,
+  parseScript,
+  REPEAT_LIMIT,
+  repeatCount,
+  stripThink,
+} from "../../../board-core/lesson/script.js";
+import { choiceTryIt, makeTryIt } from "../../../board-core/lesson/tryit.js";
+import {
+  fixRequest,
+  missingRequest,
+  numericValue,
+  verifyScript,
+} from "../../../board-core/lesson/verify.js";
+import { nearlyEqual } from "../../../board-core/figure/expr.js";
+
+import { callModels, MODELS, ModelError } from "./models.js";
+import {
+  choicePrompt,
+  figureFixPrompt,
+  mathFigurePrompt,
+  RECOGNIZE_PROMPT,
+  solvePrompt,
+  templateFigurePrompt,
+} from "./prompts.js";
+
+import type { BuiltFigure } from "../../../board-core/figure/types.js";
+import type {
+  LessonFigure,
+  LessonPlan,
+  PlanEvent,
+} from "../../../board-core/lesson/doc.js";
+import type { Script } from "../../../board-core/lesson/script.js";
+import type { TryIt } from "../../../board-core/lesson/tryit.js";
+import type { Issue } from "../../../board-core/lesson/verify.js";
+import type { Fetch, ModelEndpoint, ModelSpec, Msg } from "./models.js";
+import type { Recognized } from "./prompts.js";
+
+export type {
+  LessonFigure,
+  LessonPlan,
+  PlanEvent,
+  Recognized,
+} from "../../../board-core/lesson/doc.js";
+
+interface Ctx {
+  ep: ModelEndpoint;
+  deadline: number;
+  fetchImpl?: Fetch;
+  emit?: (e: PlanEvent) => void;
+}
+
+const labelsOf = (r: Recognized) =>
+  (r.figure?.labels ?? []).map((l) => l.text).filter(Boolean);
+
+// ─────────────────────────── 识题 ───────────────────────────
+
+const SUBJECTS = ["数学", "物理", "化学"];
+
+export const recognize = async (
+  imageDataUrl: string,
+  ctx: Ctx,
+): Promise<{ problem: Recognized; model: string; ms: number }> => {
+  const messages: Msg[] = [
+    {
+      role: "user",
+      content: [
+        { type: "image_url", image_url: { url: imageDataUrl } },
+        { type: "text", text: RECOGNIZE_PROMPT },
+      ],
+    },
+  ];
+  const t0 = Date.now();
+  let lastWhy = "";
+  // 实测偶尔在 JSON 里夹解释（P3），重读一次
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await callModels(ctx.ep, MODELS.recognize(), messages, {
+      deadline: ctx.deadline,
+      timeoutMs: 45_000,
+      maxTokens: 4096,
+      temperature: 0.1,
+      fetchImpl: ctx.fetchImpl,
+    });
+    const j = parseModelJson<Partial<Recognized>>(r.content);
+    if (j.ok && typeof j.value.text === "string" && j.value.text.trim()) {
+      const v = j.value;
+      const subject = (
+        SUBJECTS.includes(String(v.subject)) ? v.subject : guessSubject(v.text!)
+      ) as Recognized["subject"];
+      const fig = v.figure && typeof v.figure === "object" ? v.figure : null;
+      return {
+        problem: {
+          subject,
+          text: v.text!.trim(),
+          figure: fig
+            ? {
+                kind: String(fig.kind ?? ""),
+                labels: Array.isArray(fig.labels)
+                  ? fig.labels
+                      .map((l) =>
+                        typeof l === "string"
+                          ? { text: l }
+                          : {
+                              text: String(l?.text ?? ""),
+                              what: l?.what ? String(l.what) : undefined,
+                            },
+                      )
+                      .filter((l) => l.text)
+                  : [],
+                objects: Array.isArray(fig.objects)
+                  ? fig.objects.map(String)
+                  : [],
+                relations: Array.isArray(fig.relations)
+                  ? fig.relations.map(String)
+                  : [],
+              }
+            : null,
+        },
+        model: r.model,
+        ms: Date.now() - t0,
+      };
+    }
+    lastWhy = j.ok ? "没有题干" : j.why;
+  }
+  throw new ModelError(`没读出题目（${lastWhy}）`, 422);
+};
+
+const guessSubject = (t: string) =>
+  /化学|方程式|溶液|氧气|二氧化碳|实验室制/.test(t)
+    ? "化学"
+    : /电阻|电压|电流|杠杆|透镜|斜面|压强|浮力|速度|功率|N\b/.test(t)
+    ? "物理"
+    : "数学";
+
+// ─────────────────────────── 图 ───────────────────────────
+
+const runFigure = async (
+  ctx: Ctx,
+  first: Msg[],
+  hints: string[],
+): Promise<
+  { program: string; built: BuiltFigure; model: string } | { error: string[] }
+> => {
+  let messages = first;
+  let errors: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (ctx.deadline - Date.now() < 8000) {
+      break;
+    }
+    const r = await callModels(ctx.ep, MODELS.figure(), messages, {
+      deadline: ctx.deadline,
+      timeoutMs: 30_000,
+      maxTokens: 2048,
+      temperature: 0.1,
+      fetchImpl: ctx.fetchImpl,
+    });
+    const program = stripThink(r.content).trim();
+    const built = buildFigure(program, { labels: hints });
+    if (!built.errors.length && built.prims.length) {
+      return { program, built, model: r.model };
+    }
+    errors = built.errors.length ? built.errors : ["图是空的"];
+    messages = [
+      ...messages,
+      { role: "assistant", content: program },
+      { role: "user", content: figureFixPrompt(errors) },
+    ];
+  }
+  return { error: errors };
+};
+
+// ─────────────────────────── 解题 ───────────────────────────
+
+interface Candidate {
+  spec: ModelSpec;
+  model: string;
+  script: Script;
+  issues: Issue[];
+  passed: string[];
+  ok: boolean;
+  redo: boolean;
+  ms: number;
+  raw: string;
+}
+
+const answerLines = (text: string) => {
+  const out: Record<number, string> = {};
+  for (const line of stripThink(text).split(/\r?\n/)) {
+    const m = /^答案\s*[（(]?\s*(\d+)\s*[)）]?\s*[：:]\s*(.+)$/.exec(
+      line.trim(),
+    );
+    if (m) {
+      out[Number(m[1])] ??= m[2].trim();
+    }
+  }
+  return out;
+};
+
+/**
+ * 边读边看模型是不是卡住了：讲解里同一段连着重复 4 遍、思考里 6 遍就停下（算失败，用另一个模型的）。
+ * 免费思考模型把思考写在 content 的 <think> 里，收费模型写在 reasoning_content 里，两种都看。
+ */
+export const loopGuard = (
+  content: string,
+  reasoning: string,
+): string | null => {
+  const open = content.lastIndexOf("<think>") > content.lastIndexOf("</think>");
+  const answer = open
+    ? content.slice(0, content.lastIndexOf("<think>"))
+    : content;
+  const thinking = [
+    reasoning,
+    ...(content.match(/<think>[\s\S]*?(<\/think>|$)/g) ?? []),
+  ].join("\n");
+  const a = repeatCount(answer);
+  if (a >= REPEAT_LIMIT) {
+    return `卡住了（同一段连着写了 ${a} 遍）`;
+  }
+  const t = repeatCount(thinking.replace(/<\/?think>/g, ""));
+  return t >= 6 ? `卡住了（思考里同一段写了 ${t} 遍）` : null;
+};
+
+const solveWith = async (
+  rec: Recognized,
+  spec: ModelSpec,
+  ctx: Ctx,
+  signal: AbortSignal,
+): Promise<Candidate> => {
+  const t0 = Date.now();
+  const messages: Msg[] = [{ role: "user", content: solvePrompt(rec) }];
+  const r = await callModels(ctx.ep, [spec], messages, {
+    deadline: ctx.deadline,
+    timeoutMs: 75_000,
+    maxTokens: 8192,
+    fetchImpl: ctx.fetchImpl,
+    signal,
+    guard: loopGuard,
+  });
+  const script = parseScript(r.content);
+  let v = verifyScript({ problem: rec.text, script });
+  // 只缺几问的答案：追问那几问（实测 30 次里 7 次，每次 1–4 秒）
+  if (!v.redo && v.missing.length && ctx.deadline - Date.now() > 15_000) {
+    try {
+      const more = await callModels(
+        ctx.ep,
+        [spec],
+        [
+          ...messages,
+          { role: "assistant", content: stripThink(r.content) },
+          { role: "user", content: missingRequest(v.missing, v) },
+        ],
+        {
+          deadline: ctx.deadline,
+          timeoutMs: 30_000,
+          maxTokens: 2048,
+          fetchImpl: ctx.fetchImpl,
+          signal,
+        },
+      );
+      const add = answerLines(more.content);
+      for (const k of v.missing) {
+        if (add[k]) {
+          script.answers[k] = add[k];
+        }
+      }
+      v = verifyScript({ problem: rec.text, script });
+    } catch {
+      // 追问失败就带着缺的答案往下走，下面会判成不合格
+    }
+  }
+  for (const [k, a] of Object.entries(v.filled)) {
+    script.answers[Number(k)] = a;
+  }
+  return {
+    spec,
+    model: r.model,
+    script,
+    issues: v.issues,
+    passed: v.passed,
+    ok: !v.redo && !v.missing.length,
+    redo: v.redo,
+    ms: Date.now() - t0,
+    raw: r.content,
+  };
+};
+
+/** 两份脚本的数值答案有没有矛盾 */
+const disagree = (a: Script, b: Script, parts: number) => {
+  for (let k = 1; k <= parts; k++) {
+    const va = numericValue(String(a.answers[k] ?? "").replace(/^.*=/, ""));
+    const vb = numericValue(String(b.answers[k] ?? "").replace(/^.*=/, ""));
+    if (va !== null && vb !== null && !nearlyEqual(va, vb)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** 免费模型先通过验算后，最多等 glm-4.6v 到开始后多少毫秒 */
+const TRUSTED_WAIT_MS = 50_000;
+
+const solve = async (
+  rec: Recognized,
+  ctx: Ctx,
+  notes: string[],
+): Promise<Candidate> => {
+  const t0 = Date.now();
+  const specs = MODELS.solve();
+  const ctrl = new AbortController();
+  const parts = countParts(rec.text);
+  const results: (Candidate | null)[] = specs.map(() => null);
+  const errors: string[] = [];
+  const settled = specs.map((spec, i) =>
+    solveWith(rec, spec, ctx, ctrl.signal).then(
+      (c) => {
+        results[i] = c;
+      },
+      (e) => {
+        errors.push((e as Error).message);
+      },
+    ),
+  );
+  // 以收费的 glm-4.6v（列表最后一个）为准：实测 10/10 对；免费模型快，但 12-14 第 3 轮 M1 把
+  // 「y<0 时 x 的范围」答反了，验算查不出来。所以等 glm-4.6v；它失败了、或开始 50 秒还没好，才用免费的。
+  const trusted = specs.length - 1;
+  const failed = new Set<number>();
+  settled.forEach((p, i) =>
+    p.then(() =>
+      (results[i] && !results[i]!.ok) || !results[i] ? failed.add(i) : null,
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    let left = settled.length;
+    settled.forEach((p) =>
+      p.then(() => {
+        left--;
+        if (left === 0) {
+          resolve();
+        }
+      }),
+    );
+    const tick = setInterval(() => {
+      const anyOk = results.some((c) => c?.ok);
+      if (
+        results[trusted]?.ok ||
+        (failed.has(trusted) && anyOk) ||
+        (anyOk && Date.now() - t0 > TRUSTED_WAIT_MS) ||
+        Date.now() > ctx.deadline - 12_000
+      ) {
+        clearInterval(tick);
+        resolve();
+      }
+    }, 250);
+    void Promise.all(settled).then(() => clearInterval(tick));
+  });
+  ctrl.abort();
+  // 每个模型的结果记进 notes（日志和全流程测试看得到为什么用了谁）
+  specs.forEach((spec, i) => {
+    const c = results[i];
+    notes.push(
+      c
+        ? `${c.model} ${
+            c.ok
+              ? "通过验算"
+              : `没过（${c.issues.map((x) => x.kind).join("、")}）`
+          } ${(c.ms / 1000).toFixed(1)}s`
+        : `${spec.model} ${
+            errors.find((e) => e.startsWith(spec.model)) ?? "没等到"
+          }`,
+    );
+  });
+  const done = results.filter((c): c is Candidate => !!c);
+  const ok = done.filter((c) => c.ok).sort((a, b) => a.ms - b.ms);
+  const main = results[trusted];
+  if (main?.ok) {
+    if (ok.length >= 2 && disagree(ok[0].script, ok[1].script, parts)) {
+      notes.push(`两个模型的数值答案不一致，用了 ${main.model} 的`);
+    }
+    return main;
+  }
+  if (ok.length) {
+    return ok[0];
+  }
+  // 卡住重复、没有步骤的脚本不能拿去讲
+  const usable = done.filter(
+    (c) =>
+      c.script.steps.length >= 2 &&
+      !c.issues.some((i) => i.kind === "重复" || i.kind === "没有步骤"),
+  );
+  const spec = specs[specs.length - 1];
+  if (!usable.length) {
+    // 没有能改的底稿：让收费模型从头再解一次（时间够的话）
+    if (ctx.deadline - Date.now() > 40_000) {
+      try {
+        const c = await solveWith(rec, spec, ctx, new AbortController().signal);
+        notes.push(`重解：${c.model} ${c.ok ? "通过验算" : "没过"}`);
+        if (
+          c.script.steps.length >= 2 &&
+          !c.issues.some((i) => i.kind === "重复")
+        ) {
+          return c;
+        }
+      } catch (e) {
+        notes.push(`重解失败：${(e as Error).message}`);
+      }
+    }
+    throw new ModelError(
+      `解题失败：${errors.join("；") || "两个模型都没写出能讲的步骤"}`,
+      502,
+    );
+  }
+  // 都没过：把验算发现的问题发回给收费模型重写一次
+  const worst = [...usable].sort(
+    (a, b) => a.issues.length - b.issues.length,
+  )[0];
+  notes.push(`验算没过：${worst.issues.map((i) => i.text).join("；")}`);
+  if (worst.redo && ctx.deadline - Date.now() > 35_000) {
+    try {
+      const v0 = verifyScript({ problem: rec.text, script: worst.script });
+      const r = await callModels(
+        ctx.ep,
+        [spec],
+        [
+          { role: "user", content: solvePrompt(rec) },
+          { role: "assistant", content: stripThink(worst.raw) },
+          { role: "user", content: fixRequest(v0) },
+        ],
+        {
+          deadline: ctx.deadline,
+          timeoutMs: 60_000,
+          maxTokens: 8192,
+          fetchImpl: ctx.fetchImpl,
+          guard: loopGuard,
+        },
+      );
+      const script = parseScript(r.content);
+      const v = verifyScript({ problem: rec.text, script });
+      for (const [k, a] of Object.entries(v.filled)) {
+        script.answers[Number(k)] = a;
+      }
+      const fixed: Candidate = {
+        spec,
+        model: r.model,
+        script,
+        issues: v.issues,
+        passed: v.passed,
+        ok: !v.redo && !v.missing.length,
+        redo: v.redo,
+        ms: r.ms,
+        raw: r.content,
+      };
+      if (
+        fixed.script.steps.length >= 2 &&
+        (fixed.ok || fixed.issues.length < worst.issues.length)
+      ) {
+        notes.push(fixed.ok ? "重写后通过验算" : "重写后还有问题");
+        return fixed;
+      }
+    } catch (e) {
+      notes.push(`重写失败：${(e as Error).message}`);
+    }
+  }
+  return worst;
+};
+
+// ─────────────────────────── 你来试 ───────────────────────────
+
+const makeChoice = async (
+  rec: Recognized,
+  script: Script,
+  ctx: Ctx,
+  notes: string[],
+): Promise<TryIt | null> => {
+  if (ctx.deadline - Date.now() < 15_000) {
+    return null;
+  }
+  const answers = Object.entries(script.answers)
+    .map(([k, v]) => `（${k}）${v}`)
+    .join("；");
+  try {
+    const r = await callModels(
+      ctx.ep,
+      MODELS.figure(),
+      [{ role: "user", content: choicePrompt(rec, answers) }],
+      {
+        deadline: Math.min(ctx.deadline, Date.now() + 15_000),
+        timeoutMs: 12_000,
+        maxTokens: 400,
+        temperature: 0.3,
+        fetchImpl: ctx.fetchImpl,
+      },
+    );
+    const j = parseModelJson<{
+      part?: unknown;
+      q?: unknown;
+      a?: unknown;
+      wrong?: unknown;
+    }>(r.content);
+    const t = j.ok ? choiceTryIt(j.value, script) : null;
+    if (!t) {
+      notes.push("选择题没过检查，改用「先想一想」");
+    }
+    return t;
+  } catch (e) {
+    notes.push(`出选择题失败：${(e as Error).message}`);
+    return null;
+  }
+};
+
+// ─────────────────────────── 备课 ───────────────────────────
+
+export const planLesson = async (
+  rec: Recognized,
+  ctx: Ctx,
+): Promise<LessonPlan> => {
+  const t0 = Date.now();
+  const timings: Record<string, number> = {};
+  const notes: string[] = [];
+  const hints = labelsOf(rec);
+  const fp = planFigure(rec);
+  const emit = ctx.emit ?? (() => {});
+  let figure: LessonFigure = {
+    program: "",
+    how: "none",
+    labels: hints,
+    errors: [],
+    checks: [],
+  };
+  let built: BuiltFigure | null = null;
+  let figModel: string | undefined;
+
+  const photo = (why: string, errors: string[] = []): LessonFigure => ({
+    program: "",
+    how: "photo",
+    labels: hints,
+    errors,
+    checks: [],
+    why,
+  });
+
+  emit({ type: "status", text: "老师在解题" });
+  // 物理化学的图：和解题同时
+  const figTask = (async () => {
+    if (fp.how === "rule") {
+      built = buildFigure(fp.program, { labels: hints });
+      figure = built.errors.length
+        ? photo(`模板「${fp.template}」没画成`, built.errors)
+        : {
+            program: fp.program,
+            how: "rule",
+            labels: hints,
+            errors: [],
+            checks: built.checks,
+          };
+      if (figure.how === "photo") {
+        built = null;
+      }
+    } else if (fp.how === "model") {
+      try {
+        const r = await runFigure(
+          ctx,
+          [{ role: "user", content: templateFigurePrompt(rec, fp.template) }],
+          hints,
+        );
+        if ("error" in r) {
+          figure = photo("图程序两次都没过检查", r.error);
+        } else {
+          built = r.built;
+          figModel = r.model;
+          figure = {
+            program: r.program,
+            how: "model",
+            labels: hints,
+            errors: [],
+            checks: r.built.checks,
+          };
+        }
+      } catch (e) {
+        figure = photo(`画图的模型出错：${(e as Error).message}`);
+      }
+    } else if (fp.how === "photo") {
+      figure = photo(fp.why);
+    }
+    timings.figure = Date.now() - t0;
+    if (fp.how !== "math" && fp.how !== "none") {
+      emit({ type: "figure", figure });
+    }
+  })();
+
+  const best = await solve(rec, ctx, notes);
+  timings.solve = Date.now() - t0;
+  await figTask;
+
+  // 没有数值可挖空的题：另调一次快模型出选择题，和数学图同时
+  const baseTry = makeTryIt(best.script);
+  const choiceTask =
+    baseTry && baseTry.kind !== "number"
+      ? makeChoice(rec, best.script, ctx, notes)
+      : Promise.resolve(null);
+
+  // 数学图：带着答案写
+  if (fp.how === "math") {
+    emit({ type: "status", text: "老师在画图" });
+    const solved = Object.entries(best.script.answers)
+      .map(([k, v]) => `（${k}）${v}`)
+      .join("；");
+    try {
+      const r = await runFigure(
+        ctx,
+        [{ role: "user", content: mathFigurePrompt(rec, solved) }],
+        hints,
+      );
+      if ("error" in r) {
+        figure = photo("图程序两次都没过检查", r.error);
+      } else {
+        built = r.built;
+        figModel = r.model;
+        figure = {
+          program: r.program,
+          how: "math",
+          labels: hints,
+          errors: [],
+          checks: r.built.checks,
+        };
+      }
+    } catch (e) {
+      figure = photo(`画图的模型出错：${(e as Error).message}`);
+    }
+    timings.figure = Date.now() - t0;
+    emit({ type: "figure", figure });
+  }
+
+  let issues = best.issues;
+  let passed = best.passed;
+  // 几何答案和图上量的对一下（例如 CD=4.8）
+  const fig = built as BuiltFigure | null;
+  if (fig && Object.keys(fig.world).length) {
+    const v = verifyScript({
+      problem: rec.text,
+      script: best.script,
+      measure: (a, b) => measure(fig, a, b),
+    });
+    const extra = v.issues.filter((i) => i.kind === "图不一致");
+    if (extra.length) {
+      notes.push(...extra.map((i) => i.text));
+    }
+    issues = [...issues, ...extra];
+    passed = [...new Set([...passed, ...v.passed])];
+  }
+  const dropped = attachMarks(best.script, fig);
+  if (dropped) {
+    notes.push(`模型写的标注有 ${dropped} 个对不上图上的名字，改用自动标注`);
+  }
+  const tryIt = (await choiceTask) ?? baseTry;
+  timings.total = Date.now() - t0;
+  return {
+    figure,
+    script: best.script,
+    tryIt,
+    confidence:
+      best.ok && !issues.some((i) => i.kind === "图不一致")
+        ? "verified"
+        : "unsure",
+    passed,
+    issues,
+    models: { solve: best.model, figure: figModel },
+    timings,
+    notes,
+  };
+};

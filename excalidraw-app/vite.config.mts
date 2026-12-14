@@ -143,6 +143,8 @@ export default defineConfig(({ mode }) => {
   // so we don't precache it (the app caches it once the TTD dialog is opened,
   // see `cacheMermaidChunks`). Populated at build time by `lazyChunksPlugin`.
   const mermaidChunkFileNames = new Set<string>();
+  // AI 讲题（/teacher）只在那个路径上按需加载，也不预缓存（讲题本来就要联网）
+  const teacherChunkFileNames = new Set<string>();
   // https://vitejs.dev/config/
   return {
     server: {
@@ -286,6 +288,10 @@ export default defineConfig(({ mode }) => {
         mermaidChunkFileNames,
         MERMAID_CHUNKS_LIST_NAME,
       ),
+      lazyChunksPlugin(
+        /[\\/]excalidraw-app[\\/]teacher[\\/]/,
+        teacherChunkFileNames,
+      ),
       react(),
       checker({
         typescript: true,
@@ -333,13 +339,19 @@ export default defineConfig(({ mode }) => {
             // lazy-loaded Firebase SDK, only needed for collab/sharing, which
             // require network anyway
             "**/firebaseSDK-*.js",
+            // AI 讲题的公式排版（MathJax，约 2.2 MB），只在讲题页用到时下载
+            "teacher-assets/**",
+            // 讲题页的样式跟着它的脚本按需加载（脚本由下面的 manifestTransforms 去掉）
+            "assets/TeacherApp-*.css",
           ],
           // mermaid chunks are excluded here rather than via `globIgnores`
           // as their file names are arbitrary
           manifestTransforms: [
             (entries) => ({
               manifest: entries.filter(
-                (entry) => !mermaidChunkFileNames.has(entry.url),
+                (entry) =>
+                  !mermaidChunkFileNames.has(entry.url) &&
+                  !teacherChunkFileNames.has(entry.url),
               ),
               warnings: [],
             }),

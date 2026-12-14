@@ -1,0 +1,239 @@
+/**
+ * 讲题页和 /api/lesson 说话：邀请口令、普通请求、备课的 SSE 流、事件上报。
+ *
+ * 邀请链接 /teacher?i=<口令>：第一次打开时存进 localStorage，再把它从地址栏去掉（截图、转发时不带出去）。
+ */
+import type {
+  AskAnswer,
+  Glyphs,
+  LessonDoc,
+  LessonSummary,
+  PlanStreamEvent,
+  Recognized,
+} from "../../board-core/lesson/doc";
+import type { LessonEvent } from "../../board-core/lesson/events";
+
+const INVITE_KEY = "teacher:invite";
+const ENDPOINT = "/api/lesson";
+
+export const takeInvite = (): string | null => {
+  try {
+    const url = new URL(window.location.href);
+    const i = url.searchParams.get("i");
+    if (i) {
+      localStorage.setItem(INVITE_KEY, i);
+      url.searchParams.delete("i");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        url.pathname + (url.search ? url.search : "") + url.hash,
+      );
+    }
+    return localStorage.getItem(INVITE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const forgetInvite = () => {
+  try {
+    localStorage.removeItem(INVITE_KEY);
+  } catch {
+    // 隐私模式
+  }
+};
+
+const invite = () => {
+  try {
+    return localStorage.getItem(INVITE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+const isAbort = (e: unknown) =>
+  e instanceof DOMException && e.name === "AbortError";
+
+const send = async (body: object, signal?: AbortSignal): Promise<Response> => {
+  try {
+    return await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, invite: invite() }),
+      signal,
+    });
+  } catch (e) {
+    if (isAbort(e)) {
+      throw e;
+    }
+    throw new ApiError(0, "network", "连不上服务器，检查一下网络再试");
+  }
+};
+
+const fail = async (res: Response) => {
+  const j = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    message?: string;
+  };
+  return new ApiError(
+    res.status,
+    j.error ?? "error",
+    j.message ?? "出错了，再试一次",
+  );
+};
+
+const post = async <T>(body: object, signal?: AbortSignal): Promise<T> => {
+  const res = await send(body, signal);
+  if (!res.ok) {
+    throw await fail(res);
+  }
+  return (await res.json()) as T;
+};
+
+export type Report = { text: string; facts: Record<string, unknown> } & Record<
+  string,
+  unknown
+>;
+
+export const api = {
+  recognize: (image: string, signal?: AbortSignal) =>
+    post<{ problem: Recognized; model: string; ms: number }>(
+      { op: "recognize", image },
+      signal,
+    ),
+  list: () =>
+    post<{ student: string; lessons: LessonSummary[] }>({ op: "list" }),
+  get: (id: string) =>
+    post<{ lesson: LessonDoc; glyphs: Glyphs }>({ op: "get", id }),
+  ask: (lesson: string, step: number, question: string, signal?: AbortSignal) =>
+    post<{ answer: AskAnswer; model: string | null; ms: number }>(
+      { op: "ask", lesson, step, question },
+      signal,
+    ),
+  report: () => post<{ date: string; report: Report | null }>({ op: "report" }),
+  events: (events: LessonEvent[]) =>
+    post<{ saved: number }>({ op: "events", events }),
+};
+
+/**
+ * 备课：读 SSE，每来一个事件调一次 onEvent。正常结束时最后一个事件是 done 或 error；
+ * 流断了却没有这两个，按网络错误处理。
+ */
+export const planLesson = async (
+  problem: Recognized,
+  onEvent: (e: PlanStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> => {
+  const res = await send({ op: "plan", problem }, signal);
+  if (!res.ok || !res.body) {
+    throw await fail(res);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let finished = false;
+  const handle = (block: string) => {
+    const data = block
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trimStart())
+      .join("\n");
+    if (!data) {
+      return;
+    }
+    try {
+      const e = JSON.parse(data) as PlanStreamEvent;
+      if (e.type === "done" || e.type === "error") {
+        finished = true;
+      }
+      onEvent(e);
+    } catch {
+      // 半截的块等下一段
+    }
+  };
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        handle(buf.slice(0, i));
+        buf = buf.slice(i + 2);
+      }
+    }
+    if (buf.trim()) {
+      handle(buf);
+    }
+  } catch (e) {
+    if (isAbort(e)) {
+      throw e;
+    }
+    throw new ApiError(0, "network", "连接断了，再试一次");
+  }
+  if (!finished) {
+    throw new ApiError(0, "network", "连接断了，再试一次");
+  }
+};
+
+/** 事件攒一批再发；页面关掉时用 sendBeacon 发最后一批 */
+export class EventLog {
+  private queue: LessonEvent[] = [];
+  private timer: number | null = null;
+
+  add(e: Omit<LessonEvent, "t">) {
+    const data = e.data
+      ? Object.fromEntries(
+          Object.entries(e.data).map(([k, v]) => [
+            k,
+            typeof v === "string" ? v.slice(0, 300) : v,
+          ]),
+        )
+      : undefined;
+    this.queue.push({ ...e, data, t: Date.now() });
+    if (this.queue.length > 300) {
+      this.queue.splice(0, this.queue.length - 300);
+    }
+    if (this.timer === null) {
+      this.timer = window.setTimeout(() => {
+        this.timer = null;
+        void this.flush();
+      }, 15_000);
+    }
+  }
+
+  async flush() {
+    while (this.queue.length) {
+      const batch = this.queue.splice(0, 100);
+      try {
+        await api.events(batch);
+      } catch {
+        // 发不出去就放回去，下次再发
+        this.queue.unshift(...batch);
+        return;
+      }
+    }
+  }
+
+  beacon() {
+    if (!this.queue.length || !navigator.sendBeacon) {
+      return;
+    }
+    const batch = this.queue.splice(0, 100);
+    const blob = new Blob(
+      [JSON.stringify({ op: "events", invite: invite(), events: batch })],
+      {
+        type: "application/json",
+      },
+    );
+    navigator.sendBeacon(ENDPOINT, blob);
+  }
+}

@@ -17,3 +17,9 @@ phone-lab/*
 !phone-lab/README.md
 # 第 6 项：夜间 routine 自动写的日报，保持原样
 reports/*
+# 讲题（/teacher）：第三方的公式排版工具（MathJax，已压缩）、生成的字形数据、模型写的原始脚本，保持原样
+public/teacher-assets
+board-core/teach/pebble-skeleton.json
+board-core/lesson/__fixtures__/*.json
+api/_lib/teacher/data
+board-core/figure/__fixtures__/model-*.json

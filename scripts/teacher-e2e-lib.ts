@@ -1,0 +1,245 @@
+/**
+ * 讲题页自动化测试共用的部分：录好的模型回答、页面状态、帧时间（teacher-ui-e2e.ts、teacher-replay-e2e.ts 用）。
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+import { REFERENCE } from "../board-core/figure/__fixtures__/reference";
+import recognized from "../board-core/lesson/__fixtures__/recognized.json";
+import scripts from "../board-core/lesson/__fixtures__/scripts.json";
+
+import type { Fetch } from "../api/_lib/teacher/models";
+import type { Page } from "playwright";
+
+export const BASE = process.env.BASE ?? "http://localhost:3101";
+export const PHOTOS = path.resolve(
+  process.env.PHOTOS ?? "../../AI带学/讲题版/测试题",
+);
+export const SPEED = Number(process.env.SPEED ?? 8);
+
+const R = recognized as Record<string, unknown>;
+const S = scripts as Record<string, Record<string, string>>;
+export const SECRET = "ui-test-secret-0123456789abcdef";
+export const env = {
+  TEACHER_INVITE_SECRET: SECRET,
+  MODEL_BASE_URL: "https://mock.invalid/v1",
+  MODEL_API_KEY: "mock",
+};
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 录好的模型回答；解题故意等几秒，看「先读题、画图」是否不让学生干等 */
+export const fakeModels = (id: string): Fetch =>
+  (async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const text = (c: unknown) =>
+      typeof c === "string"
+        ? c
+        : (c as { text?: string }[]).map((x) => x.text ?? "").join("");
+    const first = text(body.messages[0].content);
+    let reply: string;
+    if (first.startsWith("这是一张学生拍的")) {
+      await sleep(900);
+      reply = JSON.stringify(R[id]);
+    } else if (first.startsWith("你是初中老师，正在给学生讲")) {
+      await sleep(1200);
+      reply =
+        "说：这一步是把题目给的条件代进去。\n说：你看板上这一行，就是从上一行直接得到的。\n卡：先找题目给的条件\n卡：再代进这一步的式子";
+    } else if (first.includes("「你来试」的选择题")) {
+      reply = "{}";
+    } else if (first.startsWith("下面是一道初中")) {
+      await sleep(1500);
+      reply = REFERENCE[id].program;
+    } else {
+      await sleep(body.model === "glm-4.6v" ? 6000 : 3000);
+      reply = body.model === "glm-4.6v" ? S["46v"][id] : S.r1[id];
+    }
+    return Response.json({ choices: [{ message: { content: reply } }] });
+  }) as unknown as Fetch;
+
+export const photoFor = (id: string) => {
+  const p = path.join(PHOTOS, `${id}-拍照版.jpg`);
+  return fs.existsSync(p) ? p : path.join(PHOTOS, `${id}-截图版.png`);
+};
+
+export const state = (page: Page) =>
+  page.evaluate(() => {
+    const t = (
+      window as unknown as {
+        __teacher?: { player: { getState: () => unknown } };
+      }
+    ).__teacher;
+    return (t?.player.getState() ?? null) as null | {
+      status: string;
+      step: number;
+      steps: string[];
+      subtitle: string;
+      paused: boolean;
+      canAsk: boolean;
+      tryIt: null | {
+        kind: string;
+        options?: string[];
+        ok?: boolean;
+        revealed?: string;
+        tries: number;
+      };
+      qas: { pending: boolean; card: string[]; error?: string }[];
+      error: string | null;
+    };
+  });
+
+export const tryAnswer = (page: Page) =>
+  page.evaluate(() => {
+    const t = (
+      window as unknown as {
+        __teacher?: { player: { doc: { tryIt: { answer: string } } } };
+      }
+    ).__teacher;
+    return t?.player.doc?.tryIt?.answer ?? "";
+  });
+
+export const startFrames = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      __frames: number[];
+      __framesOn: boolean;
+      __slow: string[];
+      __teacher?: {
+        player: { getState: () => { status: string; step: number } };
+      };
+    };
+    w.__frames = [];
+    w.__framesOn = true;
+    // 卡顿帧发生时老师在干什么：状态 + 第几步（找 >50 ms 的帧是哪一段代码造成的）
+    w.__slow = [];
+    let last = performance.now();
+    const loop = (t: number) => {
+      if (t - last > 50) {
+        const st = w.__teacher?.player.getState();
+        w.__slow.push(
+          `${Math.round(t - last)}ms@${st?.status ?? "?"}#${st?.step ?? "?"}`,
+        );
+      }
+      w.__frames.push(t - last);
+      last = t;
+      if (w.__framesOn) {
+        requestAnimationFrame(loop);
+      }
+    };
+    requestAnimationFrame(loop);
+  });
+
+export const stopFrames = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      __frames: number[];
+      __framesOn: boolean;
+      __slow: string[];
+    };
+    w.__framesOn = false;
+    const d = w.__frames.slice(1).sort((a, b) => a - b);
+    const pct = (p: number) =>
+      Math.round(d[Math.min(d.length - 1, Math.floor(d.length * p))] * 10) / 10;
+    return {
+      frames: d.length,
+      p50: pct(0.5),
+      p95: pct(0.95),
+      max: Math.round(d[d.length - 1] ?? 0),
+      over50: d.filter((x) => x > 50).length,
+      slow: w.__slow.join(" "),
+      tex: performance
+        .getEntriesByName("teacher:tex")
+        .map((x) => Math.round(x.duration))
+        .join(","),
+    };
+  });
+
+/** 答案里必须出现的关键内容（和实验 solve2.mjs 同一张表） */
+export const ANSWER_MUST: Record<string, string[][]> = {
+  M1: [["-2"], ["-3"], ["(1,-4)"], ["-1<x<3"]],
+  M2: [["4.8", "24/5", "\\frac{24}{5}"]],
+  M3: [
+    [
+      "-1/2x+2",
+      "-½x+2",
+      "-0.5x+2",
+      "-x/2+2",
+      "-\\frac{1}{2}x+2",
+      "-\\frac12x+2",
+    ],
+    ["4"],
+    ["2"],
+  ],
+  M4: [["6"], ["3√3", "3\\sqrt{3}", "3sqrt3", "\\sqrt{27}"]],
+  P1: [["15"]],
+  P2: [["竖直向下"], ["垂直于斜面", "垂直斜面"]],
+  P3: [["2v"], ["20ω", "20"]],
+  P4: [["倒立"], ["缩小"], ["实像"], ["60"], ["70"], ["照相机"]],
+  C1: [
+    ["酒精灯"],
+    ["集气瓶"],
+    ["2kmno4"],
+    ["k2mno4"],
+    ["mno2"],
+    ["导管"],
+    ["倒吸"],
+  ],
+  C2: [["caco3"], ["2hcl"], ["cacl2"], ["液封", "逸出"], ["浑浊"], ["ca(oh)2"]],
+};
+
+export const normAnswer = (s: string) =>
+  String(s)
+    .replace(/\\[dt]frac/g, "\\frac")
+    .replace(/\\(text|mathrm|ce)\{([^{}]*)\}/g, "$2")
+    .replace(/\\(text|mathrm)\{([^{}]*)\}/g, "$2")
+    .replace(/[{}]/g, "")
+    .replace(/\$/g, "")
+    .replace(/_\{?(\d)\}?/g, "$1")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[−–]/g, "-")
+    .replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))
+    .replace(/[（]/g, "(")
+    .replace(/[）]/g, ")")
+    .replace(/[，]/g, ",")
+    .replace(/Ω|\\omega|\\Omega/g, "ω")
+    .toLowerCase();
+
+/** 讲解脚本的答案里，标准答案的要点命中了几个（和 teacher-live.ts 同一个判法） */
+export const answerHits = (id: string, answers: string[]) => {
+  const all = normAnswer(answers.join(" | "));
+  const hits = (ANSWER_MUST[id] ?? []).map((alts) =>
+    alts.some((a) => all.includes(normAnswer(a))),
+  );
+  return {
+    ok: hits.every(Boolean),
+    hit: hits.filter(Boolean).length,
+    of: hits.length,
+  };
+};
+
+/** 识题的字符差异（编辑距离 / 标准题干长度）：去掉空白、标点和全半角差别，不算图注 */
+export const textDiff = (got: string, want: string) => {
+  const n = (s: string) =>
+    s
+      .normalize("NFKC")
+      .replace(/[\s，。、；：？！,.;:?!“”"'（）()【】[\]—–\-·]/g, "")
+      .replace(/²/g, "2")
+      .replace(/−/g, "")
+      .toLowerCase();
+  const a = [...n(got)];
+  const b = [...n(want)];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    prev = cur;
+  }
+  return b.length ? prev[b.length] / b.length : 0;
+};

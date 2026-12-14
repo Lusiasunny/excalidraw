@@ -1,0 +1,682 @@
+/**
+ * 讲题后端的单测：模型换成假的（按提示词认出是识题、解题、画图还是问答，回实测录下来的真实输出），
+ * 存储用内存版。真模型的全流程测试见《测试方案》第 5 节（scripts/teacher-live.mjs）。
+ */
+import { REFERENCE } from "../../../board-core/figure/__fixtures__/reference.js";
+import recognized from "../../../board-core/lesson/__fixtures__/recognized.json";
+import scripts from "../../../board-core/lesson/__fixtures__/scripts.json";
+import {
+  looksOffTopic,
+  parseAnswer,
+} from "../../../board-core/lesson/answer.js";
+import { numericValue } from "../../../board-core/lesson/verify.js";
+import { buildFigure } from "../../../board-core/figure/index.js";
+import { handle } from "../../lesson.js";
+
+import { checkInvite, signInvite } from "./invite.js";
+import { callModels, ModelError } from "./models.js";
+import { planLesson, recognize } from "./plan.js";
+import { cnDate, memoryTeacherStore } from "./store.js";
+
+import type { LessonDoc } from "../../lesson.js";
+import type { Fetch, ModelEndpoint } from "./models.js";
+import type { PlanEvent, Recognized } from "./plan.js";
+
+const R = recognized as unknown as Record<string, Recognized>;
+const S = scripts as Record<string, Record<string, string>>;
+const EP: ModelEndpoint = {
+  url: "https://model.test/v4/chat/completions",
+  key: "test-key",
+};
+
+type Kind = "recognize" | "solve" | "figure" | "choice" | "ask";
+type Reply = string | { status: number };
+type Handler = (o: {
+  model: string;
+  prompt: string;
+  first: string;
+  n: number;
+}) => Reply;
+
+/** 假模型：按第一条消息认出是哪种调用 */
+const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
+  const calls: {
+    kind: Kind;
+    model: string;
+    thinking?: unknown;
+    prompt: string;
+  }[] = [];
+  const count: Record<string, number> = {};
+  const defaults: Record<Kind, Handler> = {
+    recognize: () => JSON.stringify(R[id]),
+    solve: ({ model }) => (model === "glm-4.6v" ? S["46v"][id] : S.r1[id]),
+    figure: () => REFERENCE[id].program,
+    choice: () => "{}",
+    ask: () =>
+      "说：CD 是斜边上的高。\n说：用面积算两遍就能求出来。\n卡：$\\frac12 AC\\cdot BC=\\frac12 AB\\cdot CD$\n标：荧光 CD",
+  };
+  const text = (c: unknown) =>
+    typeof c === "string"
+      ? c
+      : (c as { text?: string }[]).map((x) => x.text ?? "").join("");
+  const fetchImpl = (async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const first = text(body.messages[0].content);
+    const prompt = text(body.messages[body.messages.length - 1].content);
+    const kind: Kind = first.startsWith("这是一张学生拍的")
+      ? "recognize"
+      : first.startsWith("你是初中老师，正在给学生讲")
+      ? "ask"
+      : first.includes("「你来试」的选择题")
+      ? "choice"
+      : first.startsWith("下面是一道初中")
+      ? "figure"
+      : "solve";
+    calls.push({ kind, model: body.model, thinking: body.thinking, prompt });
+    const key = `${kind}:${body.model}`;
+    count[key] = (count[key] ?? 0) + 1;
+    const reply = (over[kind] ?? defaults[kind])({
+      model: body.model,
+      prompt,
+      first,
+      n: count[key],
+    });
+    if (typeof reply !== "string") {
+      return new Response(JSON.stringify({ error: { code: "1305" } }), {
+        status: reply.status,
+      });
+    }
+    return Response.json({ choices: [{ message: { content: reply } }] });
+  }) as unknown as Fetch;
+  return { fetchImpl, calls };
+};
+
+const ctxFor = (fetchImpl: Fetch, events: PlanEvent[] = []) => ({
+  ep: EP,
+  deadline: Date.now() + 110_000,
+  fetchImpl,
+  emit: (e: PlanEvent) => events.push(e),
+});
+
+// ─────────────────────────── 邀请口令 ───────────────────────────
+
+describe("邀请口令", () => {
+  const secret = "s".repeat(24);
+  it("签出来的能认出学生，改一个字就不认", () => {
+    const t = signInvite("xiaoming", secret);
+    expect(checkInvite(t, secret)).toBe("xiaoming");
+    expect(
+      checkInvite(t.slice(0, -1) + (t.endsWith("A") ? "B" : "A"), secret),
+    ).toBeNull();
+    expect(checkInvite(t.replace("xiaoming", "xiaohong"), secret)).toBeNull();
+    expect(checkInvite(t, "x".repeat(24))).toBeNull();
+  });
+  it("没有密钥、空口令、坏学生名都不认", () => {
+    expect(checkInvite(signInvite("xiaoming", secret), "")).toBeNull();
+    expect(checkInvite(undefined, secret)).toBeNull();
+    expect(checkInvite(".abc", secret)).toBeNull();
+    expect(checkInvite(signInvite("Xiao Ming", secret), secret)).toBeNull();
+  });
+});
+
+// ─────────────────────────── 调模型 ───────────────────────────
+
+describe("callModels", () => {
+  it("前一个 429 就换下一个，思考开关照传", async () => {
+    const { fetchImpl, calls } = fakeModels("M2", {
+      ask: ({ model }) =>
+        model === "glm-4.5-air" ? { status: 429 } : "说：好",
+    });
+    const r = await callModels(
+      EP,
+      [
+        { model: "glm-4.5-air", thinking: false },
+        { model: "glm-4.7-flash", thinking: true },
+      ],
+      [{ role: "user", content: "你是初中老师，正在给学生讲" }],
+      { deadline: Date.now() + 30_000, timeoutMs: 10_000, fetchImpl },
+    );
+    expect(r.model).toBe("glm-4.7-flash");
+    expect(calls.map((c) => c.thinking)).toEqual([
+      { type: "disabled" },
+      { type: "enabled" },
+    ]);
+  });
+  it("都不行就抛 ModelError，带最后一个的状态", async () => {
+    const { fetchImpl } = fakeModels("M2", { ask: () => ({ status: 429 }) });
+    await expect(
+      callModels(
+        EP,
+        [{ model: "a" }, { model: "b" }],
+        [{ role: "user", content: "你是初中老师，正在给学生讲" }],
+        {
+          deadline: Date.now() + 30_000,
+          timeoutMs: 10_000,
+          fetchImpl,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 429 });
+  });
+});
+
+// ─────────────────────────── 识题 ───────────────────────────
+
+describe("识题", () => {
+  it("用 glm-4.6v（关思考）读出题目", async () => {
+    const { fetchImpl, calls } = fakeModels("M1");
+    const r = await recognize("data:image/jpeg;base64,AAAA", ctxFor(fetchImpl));
+    expect(r.problem.subject).toBe("数学");
+    expect(r.problem.text).toContain("y = x² + bx + c");
+    expect(r.problem.figure?.labels?.map((l) => l.text)).toContain("D");
+    expect(calls[0]).toMatchObject({
+      model: "glm-4.6v",
+      thinking: { type: "disabled" },
+    });
+  });
+  it("JSON 里夹了解释、代码块也能读；两次都读不出来就 422", async () => {
+    const { fetchImpl } = fakeModels("P3", {
+      recognize: () =>
+        `好的，结果如下：\n\`\`\`json\n${JSON.stringify(R.P3)}\n\`\`\``,
+    });
+    expect(
+      (await recognize("data:image/jpeg;base64,AAAA", ctxFor(fetchImpl)))
+        .problem.subject,
+    ).toBe("物理");
+    const bad = fakeModels("P3", { recognize: () => "看不清" });
+    await expect(
+      recognize("data:image/jpeg;base64,AAAA", ctxFor(bad.fetchImpl)),
+    ).rejects.toMatchObject({
+      status: 422,
+    });
+  });
+});
+
+// ─────────────────────────── 备课 ───────────────────────────
+
+describe("备课（10 道题，假模型回实测录下的输出）", () => {
+  for (const id of Object.keys(R)) {
+    it(`${id}：脚本 2–6 步、每问有答案、图按规则走`, async () => {
+      const events: PlanEvent[] = [];
+      const { fetchImpl, calls } = fakeModels(id);
+      const plan = await planLesson(R[id], ctxFor(fetchImpl, events));
+      expect(plan.script.steps.length).toBeGreaterThanOrEqual(2);
+      expect(plan.script.steps.length).toBeLessThanOrEqual(6);
+      expect(Object.keys(plan.script.answers).length).toBeGreaterThan(0);
+      const expectHow =
+        { M: "math", P1: "model", P3: "model" }[id[0] === "M" ? "M" : id] ??
+        "rule";
+      expect(plan.figure.how).toBe(expectHow);
+      expect(plan.figure.errors).toEqual([]);
+      expect(
+        buildFigure(plan.figure.program, { labels: plan.figure.labels }).errors,
+      ).toEqual([]);
+      // 规则画的图不调画图模型
+      expect(calls.some((c) => c.kind === "figure")).toBe(expectHow !== "rule");
+      // 图先回、脚本后回
+      expect(events.filter((e) => e.type === "figure")).toHaveLength(1);
+      expect(events[0]).toEqual({ type: "status", text: "老师在解题" });
+    });
+  }
+
+  it("M2：CD = 4.8，和图上量的一致；标注挂到图上的名字", async () => {
+    const { fetchImpl } = fakeModels("M2");
+    const plan = await planLesson(R.M2, ctxFor(fetchImpl));
+    expect(numericValue(plan.script.answers[1])).toBeCloseTo(4.8, 6);
+    expect(plan.confidence).toBe("verified");
+    expect(plan.issues.filter((i) => i.kind === "图不一致")).toEqual([]);
+    expect(plan.figure.checks.map((c) => c.what)).toEqual(
+      expect.arrayContaining(["∠ACB=90°"]),
+    );
+    const marks = plan.script.steps.flatMap((s) =>
+      s.beats.flatMap((b) => b.marks),
+    );
+    expect(marks.length).toBeGreaterThan(0);
+    expect(plan.tryIt).not.toBeNull();
+  });
+
+  it("免费模型算错（验算不过）就用 glm-4.6v 的", async () => {
+    const { fetchImpl } = fakeModels("M2", {
+      solve: ({ model }) =>
+        model === "glm-4.6v" ? S["46v"].M2 : S["46v"].M2.replace(/24/g, "26"),
+    });
+    const plan = await planLesson(R.M2, ctxFor(fetchImpl));
+    expect(plan.models.solve).toBe("glm-4.6v");
+    expect(numericValue(plan.script.answers[1])).toBeCloseTo(4.8, 6);
+  });
+
+  it("没有数值的题另出选择题：合格就用，不合格退回「先想一想」", async () => {
+    const good = fakeModels("P4", {
+      choice: () =>
+        JSON.stringify({
+          part: 1,
+          q: "u=30 cm 时光屏上成什么像？",
+          a: "倒立缩小的实像",
+          wrong: ["倒立放大的实像", "正立放大的虚像"],
+        }),
+    });
+    const plan = await planLesson(R.P4, ctxFor(good.fetchImpl));
+    expect(plan.tryIt).toMatchObject({
+      kind: "choice",
+      answer: "倒立缩小的实像",
+    });
+    expect(plan.tryIt!.options).toHaveLength(3);
+    // 错误选项其实也对（和答案一样）：不用
+    const bad = fakeModels("P4", {
+      choice: () =>
+        JSON.stringify({
+          part: 1,
+          q: "成什么像？",
+          a: "倒立缩小的实像",
+          wrong: ["倒立缩小的实像", "实像"],
+        }),
+    });
+    expect(
+      (await planLesson(R.P4, ctxFor(bad.fetchImpl))).tryIt?.kind,
+    ).not.toBe("choice");
+  });
+
+  it("免费模型卡住、同一行连着写：流式读到一半就停，用 glm-4.6v 的", async () => {
+    const loop = `答案（1）：2 V\n第1步：看电路\n说：先看电路。\n${"写：R₂ = 10 Ω\n".repeat(
+      200,
+    )}`;
+    const calls: string[] = [];
+    let streamedChars = 0;
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      calls.push(`${body.model}${body.stream ? " stream" : ""}`);
+      const first = String(body.messages[0].content);
+      if (!first.startsWith("你是初中")) {
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: first.startsWith("下面是一道初中物理")
+                  ? REFERENCE.P3.program
+                  : "{}",
+              },
+            },
+          ],
+        });
+      }
+      const text = body.model === "glm-4.6v" ? S["46v"].P3 : loop;
+      const chunks = text.match(/[\s\S]{1,50}/g)!;
+      const stream = new ReadableStream({
+        pull(c) {
+          const x = chunks.shift();
+          if (x === undefined) {
+            c.close();
+            return;
+          }
+          if (body.model !== "glm-4.6v") {
+            streamedChars += x.length;
+          }
+          c.enqueue(
+            new TextEncoder().encode(
+              `data: ${JSON.stringify({
+                choices: [{ delta: { content: x } }],
+              })}\n\n`,
+            ),
+          );
+        },
+      });
+      return new Response(stream, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as Fetch;
+    const plan = await planLesson(R.P3, ctxFor(fetchImpl));
+    expect(plan.models.solve).toBe("glm-4.6v");
+    expect(plan.notes.join()).toContain("卡住了");
+    expect(streamedChars).toBeLessThan(loop.length / 2);
+    expect(calls).toContain("glm-4.1v-thinking-flash stream");
+  });
+
+  it("两份都通过验算：用 glm-4.6v 的（全流程第 3 轮免费模型把 M1 的范围答反，验算查不出）", async () => {
+    const { fetchImpl } = fakeModels("M1", {
+      solve: ({ model }) =>
+        model === "glm-4.6v"
+          ? S["46v"].M1
+          : S["46v"].M1.replace(/-1\s*<\s*x\s*<\s*3/g, "x<-1 或 x>3"),
+    });
+    const plan = await planLesson(R.M1, ctxFor(fetchImpl));
+    expect(plan.models.solve).toBe("glm-4.6v");
+  });
+
+  it("glm-4.6v 回 429：用免费模型的", async () => {
+    const { fetchImpl } = fakeModels("P2", {
+      solve: ({ model }) => (model === "glm-4.6v" ? { status: 429 } : S.r1.P2),
+    });
+    const plan = await planLesson(R.P2, ctxFor(fetchImpl));
+    expect(plan.models.solve).toBe("glm-4.1v-thinking-flash");
+  });
+
+  it("两个都解不出：抛 ModelError（页面显示「再试一次」）", async () => {
+    const { fetchImpl } = fakeModels("P2", { solve: () => ({ status: 429 }) });
+    await expect(planLesson(R.P2, ctxFor(fetchImpl))).rejects.toBeInstanceOf(
+      ModelError,
+    );
+  });
+
+  it("图程序两次都过不了检查：退回到用照片，脚本照样讲", async () => {
+    const { fetchImpl, calls } = fakeModels("M2", {
+      figure: () => "点 A 0 0\n线段 A B",
+    });
+    const plan = await planLesson(R.M2, ctxFor(fetchImpl));
+    expect(plan.figure.how).toBe("photo");
+    expect(plan.figure.errors.join()).toContain("B");
+    expect(calls.filter((c) => c.kind === "figure")).toHaveLength(2);
+    expect(calls.filter((c) => c.kind === "figure")[1].prompt).toContain(
+      "程序检查图程序时发现",
+    );
+    expect(plan.script.steps.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("第一次图程序有错，改一次就过", async () => {
+    const { fetchImpl } = fakeModels("M2", {
+      figure: ({ n }) =>
+        n === 1 ? "点 A 0 0\n线段 A B" : REFERENCE.M2.program,
+    });
+    const plan = await planLesson(R.M2, ctxFor(fetchImpl));
+    expect(plan.figure.how).toBe("math");
+  });
+});
+
+// ─────────────────────────── 问答 ───────────────────────────
+
+describe("打断提问的回答", () => {
+  const anchors = buildFigure(REFERENCE.M2.program).anchors;
+  it("说、卡、标分开；标的名字要对上图", () => {
+    const a = parseAnswer("说：CD 是高。\n卡：面积法\n标：荧光 CD", anchors);
+    expect(a).toEqual({
+      say: ["CD 是高。"],
+      card: ["面积法"],
+      mark: { act: "荧光", on: "CD", text: undefined, from: "model" },
+      offTopic: false,
+    });
+    expect(parseAnswer("说：好\n标：圈 E", anchors).mark).toBeNull();
+  });
+  it("没按格式写：整段当「说」，卡片用第一句", () => {
+    const a = parseAnswer(
+      "因为三角形面积可以用两种方法算。所以 CD=4.8。",
+      anchors,
+    );
+    expect(a.say.join("")).toContain("面积");
+    expect(a.card).toHaveLength(1);
+  });
+  it("规则判跑题：和题目、这一步都不沾边才算", () => {
+    const ctx =
+      "如图，在 Rt△ABC 中，∠C = 90°，AC = 6，BC = 8，CD ⊥ AB 于点 D。求 CD 的长。 面积法";
+    const names = Object.keys(anchors);
+    expect(looksOffTopic("你喜欢玩什么游戏", ctx, names)).toBe(true);
+    expect(looksOffTopic("Do you like games", ctx, names)).toBe(true);
+    expect(looksOffTopic("为什么", ctx, names)).toBe(false);
+    expect(looksOffTopic("CD 为什么是高", ctx, names)).toBe(false);
+    expect(looksOffTopic("面积法是什么", ctx, names)).toBe(false);
+    expect(looksOffTopic("这一步没听懂", ctx, names)).toBe(false);
+  });
+});
+
+// ─────────────────────────── 接口 ───────────────────────────
+
+describe("POST /api/lesson", () => {
+  const SECRET = "k".repeat(32);
+  const ENV = {
+    VSCODE_ACCESS_KEY: SECRET,
+    MODEL_BASE_URL: "https://model.test/v4",
+    MODEL_API_KEY: "test-key",
+    MCP_KEYS: `actions:${"a".repeat(20)},classmate:${"c".repeat(20)}`,
+  };
+  const me = signInvite("xiaoming", SECRET);
+  const other = signInvite("xiaohong", SECRET);
+
+  const setup = (
+    id = "M2",
+    over: Partial<Record<Kind, Handler>> = {},
+    env: Record<string, string> = ENV,
+  ) => {
+    const store = memoryTeacherStore();
+    const models = fakeModels(id, over);
+    const call = (body: unknown, headers: Record<string, string> = {}) =>
+      handle(
+        new Request("https://x.test/api/lesson", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        }),
+        { store, env, fetchImpl: models.fetchImpl },
+      );
+    return { store, models, call };
+  };
+
+  const sse = async (res: Response) =>
+    (await res.text())
+      .split("\n\n")
+      .filter((b) => b.startsWith("data: "))
+      .map((b) => JSON.parse(b.slice(6)));
+
+  it("没配邀请密钥 503；口令不对 401；格式不对 400；吊销 403；都不调模型", async () => {
+    const closed = setup("M2", {}, { MODEL_BASE_URL: "x", MODEL_API_KEY: "y" });
+    expect((await closed.call({ op: "list", invite: me })).status).toBe(503);
+    const s = setup();
+    expect((await s.call({ op: "list", invite: "bad.token" })).status).toBe(
+      401,
+    );
+    expect((await s.call({ op: "nope", invite: me })).status).toBe(400);
+    s.store.data.set("revoked", ["xiaoming"]);
+    expect(
+      (await s.call({ op: "plan", invite: me, problem: R.M2 })).status,
+    ).toBe(403);
+    expect(s.models.calls).toHaveLength(0);
+  });
+
+  it("模型只配了一半：503，不调", async () => {
+    const s = setup(
+      "M2",
+      {},
+      { VSCODE_ACCESS_KEY: SECRET, MODEL_BASE_URL: "https://model.test/v4" },
+    );
+    expect(
+      (await s.call({ op: "plan", invite: me, problem: R.M2 })).status,
+    ).toBe(503);
+    expect(s.models.calls).toHaveLength(0);
+  });
+
+  it("识题：照片 → 题目；不是图片 400", async () => {
+    const s = setup("C2");
+    const r = await s.call({
+      op: "recognize",
+      invite: me,
+      image: "data:image/jpeg;base64,AAAA",
+    });
+    expect(r.status).toBe(200);
+    expect((await r.json()).problem.subject).toBe("化学");
+    expect(
+      (
+        await s.call({
+          op: "recognize",
+          invite: me,
+          image: "https://evil.test/a.png",
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("备课：SSE 先 status、figure，最后 done；存下来，「我的题」能列出、别人读不到", async () => {
+    const s = setup("M2");
+    const res = await s.call({ op: "plan", invite: me, problem: R.M2 });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const events = await sse(res);
+    expect(events.map((e) => e.type)).toEqual([
+      "status",
+      "status",
+      "figure",
+      "done",
+    ]);
+    const lesson = events[3].lesson as LessonDoc;
+    expect(lesson.id).toMatch(/^[a-z0-9]{12}$/);
+    expect(lesson.student).toBe("xiaoming");
+    // 板书上要写的汉字的笔画一起回来（「求」「斜」这类），不回整个字库
+    const glyphs = events[3].glyphs as Record<string, string>;
+    expect(Object.keys(glyphs).length).toBeGreaterThan(5);
+    expect(Object.keys(glyphs).length).toBeLessThan(300);
+    expect(glyphs[Object.keys(glyphs)[0]]).toMatch(
+      /^\d+,\d+( \d+,\d+)*(\|\d+,\d+( \d+,\d+)*)*$/,
+    );
+
+    const list = await (await s.call({ op: "list", invite: me })).json();
+    expect(list.lessons).toEqual([
+      expect.objectContaining({
+        id: lesson.id,
+        subject: "数学",
+        confidence: "verified",
+      }),
+    ]);
+    expect(
+      (await s.call({ op: "get", invite: me, id: lesson.id })).status,
+    ).toBe(200);
+    expect(
+      (await s.call({ op: "get", invite: other, id: lesson.id })).status,
+    ).toBe(404);
+    expect(
+      (await (await s.call({ op: "list", invite: other })).json()).lessons,
+    ).toEqual([]);
+  });
+
+  it("备课失败：SSE 里给一条 error，不存", async () => {
+    const s = setup("P2", { solve: () => ({ status: 429 }) });
+    const events = await sse(
+      await s.call({ op: "plan", invite: me, problem: R.P2 }),
+    );
+    expect(events.at(-1)).toEqual({
+      type: "error",
+      message: "出错了，再试一次",
+    });
+    expect(await s.store.listLessons("xiaoming", 10)).toEqual([]);
+  });
+
+  it("每天 30 道：第 31 道 429，不调模型", async () => {
+    const s = setup();
+    s.store.data.set(`quota:plan:xiaoming:${cnDate()}`, 30);
+    const r = await s.call({ op: "plan", invite: me, problem: R.M2 });
+    expect(r.status).toBe(429);
+    expect(s.models.calls).toHaveLength(0);
+  });
+
+  it("提问：跑题不调模型；问这道题的，回答带图上的标注；别人的题 404", async () => {
+    const s = setup("M2");
+    const events = await sse(
+      await s.call({ op: "plan", invite: me, problem: R.M2 }),
+    );
+    const id = events.at(-1).lesson.id;
+    const before = s.models.calls.length;
+
+    const off = await (
+      await s.call({
+        op: "ask",
+        invite: me,
+        lesson: id,
+        step: 0,
+        question: "你喜欢玩什么游戏",
+      })
+    ).json();
+    expect(off.answer.offTopic).toBe(true);
+    expect(s.models.calls.length).toBe(before);
+
+    const r = await (
+      await s.call({
+        op: "ask",
+        invite: me,
+        lesson: id,
+        step: 1,
+        question: "CD 为什么要用面积求",
+      })
+    ).json();
+    expect(r.model).toBe("glm-4.5-air");
+    expect(r.answer.say.length).toBeGreaterThan(0);
+    expect(r.answer.mark).toMatchObject({ act: "荧光", on: "CD" });
+    expect(s.models.calls.at(-1)!.prompt).toContain("CD 为什么要用面积求");
+
+    expect(
+      (
+        await s.call({
+          op: "ask",
+          invite: other,
+          lesson: id,
+          step: 0,
+          question: "CD 是什么",
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("事件：批量存；夜间任务用 actions 的 MCP 钥匙导出，同学的钥匙、没钥匙都不行", async () => {
+    const s = setup("M2");
+    const done = (
+      await sse(await s.call({ op: "plan", invite: me, problem: R.M2 }))
+    ).at(-1);
+    const id = done.lesson.id;
+    const ev = [
+      { t: 1, kind: "start", lesson: id },
+      {
+        t: 2,
+        kind: "interrupt",
+        lesson: id,
+        step: 1,
+        data: { chip: "没听懂" },
+      },
+      { t: 3, kind: "finish", lesson: id },
+    ];
+    expect(
+      (await s.call({ op: "events", invite: me, events: ev })).status,
+    ).toBe(200);
+    expect(
+      (
+        await s.call({
+          op: "events",
+          invite: me,
+          events: [{ t: 1, kind: "BAD KIND" }],
+        })
+      ).status,
+    ).toBe(400);
+
+    const today = cnDate();
+    expect((await s.call({ op: "export", date: today })).status).toBe(401);
+    expect(
+      (
+        await s.call(
+          { op: "export", date: today },
+          { Authorization: `Bearer ${"c".repeat(20)}` },
+        )
+      ).status,
+    ).toBe(401);
+    const ex = await (
+      await s.call(
+        { op: "export", date: today },
+        { Authorization: `Bearer ${"a".repeat(20)}` },
+      )
+    ).json();
+    expect(ex.students).toHaveLength(1);
+    expect(ex.students[0].student).toBe("xiaoming");
+    expect(ex.students[0].events).toHaveLength(3);
+    expect(ex.students[0].lessons[0].id).toBe(id);
+  });
+
+  it("报告：夜间任务写回，学生读自己的", async () => {
+    const s = setup();
+    const today = cnDate();
+    const report = { text: "今天讲了 1 道题。", facts: { lessons: 1 } };
+    const key = { Authorization: `Bearer ${"a".repeat(20)}` };
+    expect(
+      (
+        await s.call(
+          { op: "save-report", student: "xiaoming", date: today, report },
+          key,
+        )
+      ).status,
+    ).toBe(200);
+    const mine = await (await s.call({ op: "report", invite: me })).json();
+    expect(mine.report.text).toBe("今天讲了 1 道题。");
+    expect(
+      (await (await s.call({ op: "report", invite: other })).json()).report,
+    ).toBeNull();
+  });
+});

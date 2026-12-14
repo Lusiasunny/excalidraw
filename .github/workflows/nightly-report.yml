@@ -1,4 +1,5 @@
-# 夜间日报：每天北京时间 23:00 前后统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库。
+# 夜间日报：每天北京时间 23:00 前后统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库；
+# 再给讲题（/teacher）的学生写学习报告、把复盘建议写到测试白板（scripts/learning-report.mjs）。
 # 数字全由 scripts/nightly-report.mjs 算好，模型只负责写成几段话（见脚本开头的说明）。
 # 只改 reports/ 的提交不会触发 Vercel 重新部署（vercel.json 的 ignoreCommand）。
 #
@@ -27,13 +28,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # 仓库 97 MB：只取脚本和报告两个目录，不装依赖
+      # 仓库 97 MB：只取脚本、报告和讲法手册，不装依赖
       - uses: actions/checkout@v7
         with:
           filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts
-            reports
+            /scripts/
+            /reports/
+            /api/_lib/teacher/playbook.ts
 
       - uses: actions/setup-node@v7
         with:
@@ -49,6 +52,25 @@ jobs:
           REPORT_MODEL: ${{ vars.REPORT_MODEL }}
           MODEL_EXTRA_BODY: ${{ vars.MODEL_EXTRA_BODY }}
         run: node scripts/nightly-report.mjs
+
+      # 讲题（/teacher）：每个学生的学习报告写回服务器（学生在「我的题」顶部看到），
+      # 复盘建议写到测试白板 teacher-review。报告和建议都不进仓库。
+      # 这一步出错只在运行页面标红，不挡下面提交日报。
+      - name: Learning report and review
+        continue-on-error: true
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+          MCP_KEY: ${{ secrets.MCP_KEY }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          REPORT_MODEL: ${{ vars.REPORT_MODEL }}
+          # 讲题可以用收费模型（12-14 用户同意）：收费的 glm-4.5-air 在前，429 就换免费的；
+          # 实测（12-15）报告和复盘各约 2 秒，免费的 glm-4.5-flash 那次 429 了。仓库变量可以覆盖
+          TEACHER_REPORT_MODEL: ${{ vars.TEACHER_REPORT_MODEL || 'glm-4.5-air,glm-4.5-flash' }}
+          TEACHER_REVIEW_MODEL: ${{ vars.TEACHER_REVIEW_MODEL }}
+          MODEL_EXTRA_BODY: ${{ vars.MODEL_EXTRA_BODY }}
+        run: node scripts/learning-report.mjs
 
       - name: Commit report
         run: |
