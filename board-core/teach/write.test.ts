@@ -267,4 +267,14 @@ describe("字幕里的公式", () => {
     );
     expect(plainText("没有公式的话原样")).toBe("没有公式的话原样");
   });
+
+  it("命令后面紧跟数字、字母也能认出（12-15 预览 M4 问答卡「2\\times3」显示成「23」）", async () => {
+    const { plainText } = await import("./write");
+    expect(plainText("$AB=2AC=2\\times3=6$")).toBe("AB=2AC=2×3=6");
+    expect(plainText("$3\\cdot2$，$R=10\\Omega$，$\\angle ABC=30^\\circ$")).toBe(
+      "3·2，R=10Ω，∠ABC=30°",
+    );
+    // 更长命令的前缀不能被吃掉：\left( 不是 \le，\neq 不是 \ne + q
+    expect(plainText("$\\left(1\\neq2\\right)$")).toBe("(1≠2)");
+  });
 });
