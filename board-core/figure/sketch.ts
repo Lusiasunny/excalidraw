@@ -165,6 +165,9 @@ export const shiftPrims = (
       a.at = t(a.at);
       a.a = t(a.a);
       a.b = t(a.b);
+    } else if (a.kind === "path") {
+      a.parts = a.parts.map((part) => part.map(t));
+      a.at = t(a.at);
     } else {
       a.at = t(a.at);
     }

@@ -7,6 +7,7 @@
 import {
   add,
   angleArc,
+  bbox,
   bisector,
   circlePts,
   mul,
@@ -47,6 +48,12 @@ export const placeAnchor = (a: Anchor, at: P, s: number): Anchor => {
       return { kind: "box", at: tp(a.at, at, s), w: a.w * s, h: a.h * s };
     case "circle":
       return { kind: "circle", at: tp(a.at, at, s), r: a.r * s };
+    case "path":
+      return {
+        kind: "path",
+        parts: a.parts.map((part) => part.map((q) => tp(q, at, s))),
+        at: tp(a.at, at, s),
+      };
   }
 };
 
@@ -111,6 +118,19 @@ export const markPrims = (m: Mark, a: Anchor, color?: string): Prim[] => {
         const mid: P = [(a.a[0] + a.b[0]) / 2, (a.a[1] + a.b[1]) / 2];
         return [hand(ring(mid, 16), c)];
       }
+      case "path": {
+        const b = bbox(a.parts.flat());
+        return [
+          hand(
+            ring(
+              [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2],
+              (b.x1 - b.x0) / 2 + 12,
+              (b.y1 - b.y0) / 2 + 12,
+            ),
+            c,
+          ),
+        ];
+      }
     }
   };
   switch (m.act) {
@@ -128,6 +148,9 @@ export const markPrims = (m: Mark, a: Anchor, color?: string): Prim[] => {
       }
       if (a.kind === "circle") {
         return [glow(circlePts(a.at, a.r, 48))];
+      }
+      if (a.kind === "path") {
+        return a.parts.filter((part) => part.length >= 2).map(glow);
       }
       if (a.kind === "box") {
         const y = a.at[1] + a.h / 2 + 4;

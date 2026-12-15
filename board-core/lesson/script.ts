@@ -294,10 +294,10 @@ const parseOne = (lines: string[]): Script => {
       }
       beat.write.push(val);
     } else if (tag === "标") {
-      const mk = parseMark(val);
-      if (beat && mk) {
-        beat.marks.push(mk);
-      } else if (!mk) {
+      const mks = parseMarks(val);
+      if (beat && mks.length) {
+        beat.marks.push(...mks);
+      } else if (!mks.length) {
         s.junk.push(line);
       }
     } else if (tag === "试") {
@@ -373,22 +373,44 @@ export const sayTitle = (raw: string) => {
   return out.trim();
 };
 
-export const parseMark = (val: string): Mark | null => {
-  const ws = val
-    .replace(/[，,；;]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-  const act = ws[0] as MarkAct;
-  if (!MARK_ACTS.includes(act) || !ws[1]) {
-    return null;
+/**
+ * 「标：」一行 → 标注。一行里可能有几个名字或几个动作（录下的脚本里常见）：「圈 A、B」「箭头 OA，箭头 OB」
+ * 「圈 蜡烛 凸透镜」「圈D(1,-4)」「箭头 OA（阻力臂）」「箭头 导管→试管」（只取箭头起点）。每行最多两个。
+ */
+export const parseMarks = (val: string): Mark[] => {
+  const out: Mark[] = [];
+  const chunks = val.split(/[，,；;。]\s*(?=(?:圈|荧光|箭头|直角|注)\s*\S)/);
+  for (const c of chunks) {
+    const m = /^\s*(圈|荧光|箭头|直角|注)\s*(.*)$/.exec(c);
+    if (!m || !m[2].trim()) {
+      continue;
+    }
+    const act = m[1] as MarkAct;
+    if (act === "注") {
+      const n = /^(\S+?)(?:[\s，,；;]+(.*))?$/.exec(m[2].trim())!;
+      out.push({
+        act,
+        on: n[1],
+        text: n[2]?.trim() || undefined,
+        from: "model",
+      });
+      continue;
+    }
+    const names = m[2]
+      .split(/→|->/)[0]
+      .replace(/\[[^\]]*\]|【[^】]*】|[(（][^)）]*[)）]/g, " ")
+      .split(/[、，,；;\s]+|和|与|及/)
+      .filter(Boolean);
+    for (const on of names.slice(0, 2)) {
+      out.push({ act, on, from: "model" });
+    }
   }
-  return {
-    act,
-    on: ws[1],
-    text: ws.slice(2).join(" ") || undefined,
-    from: "model",
-  };
+  return out.slice(0, 2);
 };
+
+/** 一行里的第一个标注（打断提问的回答用） */
+export const parseMark = (val: string): Mark | null =>
+  parseMarks(val)[0] ?? null;
 
 /** 超过 max 步：把相邻的两步合并（从最短的开始），直到不超过 */
 export const mergeSteps = (steps: Step[], max: number): Step[] => {

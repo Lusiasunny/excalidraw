@@ -5,10 +5,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { REFERENCE } from "../board-core/figure/__fixtures__/reference";
+import { buildFigure } from "../board-core/figure/index";
+import { resolveName } from "../board-core/lesson/marks";
 import recognized from "../board-core/lesson/__fixtures__/recognized.json";
 import scripts from "../board-core/lesson/__fixtures__/scripts.json";
 
 import type { Fetch } from "../api/_lib/teacher/models";
+import type { LessonDoc } from "../board-core/lesson/doc";
 import type { Page } from "playwright";
 
 export const BASE = process.env.BASE ?? "http://localhost:3101";
@@ -263,6 +266,84 @@ export const answerHits = (id: string, answers: string[]) => {
     hit: hits.filter(Boolean).length,
     of: hits.length,
   };
+};
+
+/**
+ * 每道题图上要标出来的东西（《测试方案》boardNeeds 里能机器判的部分）：每一项是几个可选的
+ * 「名字」或「名字:动作」，讲解里任何一句标到了就算；「图:文字」是图程序里要有这段文字。
+ * 名字按 resolveName 对到图上的锚点（△AOB 写成 △OAB 也算）。
+ */
+export const NEED_MARKS: Record<string, string[][]> = {
+  M1: [["A"], ["B"], ["D"], ["x轴下方"]],
+  M2: [["AB:荧光"], ["CD"]],
+  M3: [["△AOB"], ["P"]],
+  M4: [["∠ACB:直角"]],
+  P1: [
+    ["OA", "阻力臂"],
+    ["OB", "动力臂"],
+    ["O", "支点"],
+  ],
+  P2: [["垂直:直角"], ["图:第1步"]],
+  P3: [["电流方向:箭头"], ["R1", "V"]],
+  P4: [
+    ["f", "2f"],
+    ["蜡烛", "物距", "20cm"],
+  ],
+  C1: [["棉花", "试管口"], ["倒吸:箭头"]],
+  C2: [["长颈漏斗下端"], ["气体流向:箭头"]],
+};
+
+export const marksHit = (
+  id: string,
+  doc: Pick<LessonDoc, "figure" | "script">,
+) => {
+  const fig = doc.figure.program
+    ? buildFigure(doc.figure.program, { labels: doc.figure.labels })
+    : null;
+  const anchors = fig?.anchors ?? {};
+  const got = doc.script.steps.flatMap((s) => s.beats.flatMap((b) => b.marks));
+  const need = NEED_MARKS[id] ?? [];
+  const missing: string[] = [];
+  for (const alts of need) {
+    const ok = alts.some((alt) => {
+      const [name, act] = alt.split(":");
+      if (name === "图") {
+        return doc.figure.program.includes(act);
+      }
+      const key = anchors[name] ? name : resolveName(name, anchors);
+      return (
+        !!key &&
+        got.some(
+          (g) =>
+            (g.on === key || anchors[g.on] === anchors[key]) &&
+            (!act || g.act === act),
+        )
+      );
+    });
+    if (!ok) {
+      missing.push(alts.join("/"));
+    }
+  }
+  return { hit: need.length - missing.length, of: need.length, missing };
+};
+
+/** 图注对上了没有：下标当数字（R₁ = R1），「0-100 cm」算有 cm */
+export const labelMissing = (want: string[], got: string[]) => {
+  const n = (s: string) =>
+    s
+      .replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080))
+      .replace(/\s+/g, "")
+      .toLowerCase();
+  const have = got.map(n);
+  return want.filter((w) => {
+    const x = n(w);
+    return !have.some(
+      (h) =>
+        h === x ||
+        (/^[a-z]{2,}$/.test(x) &&
+          new RegExp(`(^|[^a-z])${x}($|[^a-z])`).test(h)),
+    );
+  });
 };
 
 /** 识题的字符差异（编辑距离 / 标准题干长度）：去掉空白、标点和全半角差别，不算图注 */

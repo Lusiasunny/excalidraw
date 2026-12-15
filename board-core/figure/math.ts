@@ -957,6 +957,121 @@ export const buildMath = (stmts: Stmt[], ignored: string[]): BuiltFigure => {
       sk.anchors[`⊙${o.c}`] = { kind: "circle", at: px[o.c], r: o.r * sx };
     }
   }
+  // 三条边都在图上的三角形（△AOB：讲面积时描一圈）
+  const area2 = (a: P, b: P, c: P) =>
+    Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const big = Math.max(1e-9, scaleHint * 1e3) ** 2 * 1e-4;
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      for (let k = j + 1; k < keys.length; k++) {
+        const [a, b, c] = [keys[i], keys[j], keys[k]];
+        if (
+          covered(a, b) &&
+          covered(b, c) &&
+          covered(a, c) &&
+          area2(pts[a], pts[b], pts[c]) > big
+        ) {
+          sk.anchors[`△${a}${b}${c}`] = {
+            kind: "path",
+            parts: [[px[a], px[b], px[c], px[a]]],
+            at: mul(add(add(px[a], px[b]), px[c]), 1 / 3),
+          };
+        }
+      }
+    }
+  }
+  // 几何图：两条画出来的线在一个点相交就有角（∠ACB 没写「直角」语句也能标直角）
+  if (!ax) {
+    const drawn = (a: string, b: string) =>
+      segOps().some(
+        (o) =>
+          distToSegment(pts[a], pts[o.a], pts[o.b]) < scaleHint &&
+          distToSegment(pts[b], pts[o.a], pts[o.b]) < scaleHint,
+      );
+    for (const v of keys) {
+      const ends = keys.filter((x) => x !== v && drawn(v, x));
+      for (let i = 0; i < ends.length; i++) {
+        for (let j = i + 1; j < ends.length; j++) {
+          // 两边的点按字母排（∠ACB，不写 ∠BCA）
+          const [x, y] = [ends[i], ends[j]].sort();
+          const deg = angleAt(pts[v], pts[x], pts[y]);
+          const name = angleName(v, x, y);
+          if (
+            deg > 1 &&
+            deg < 179 &&
+            !sk.anchors[name] &&
+            !sk.anchors[angleName(v, y, x)]
+          ) {
+            sk.anchors[name] = { kind: "angle", at: px[v], a: px[x], b: px[y] };
+          }
+        }
+      }
+    }
+  }
+  // 函数图像在 x 轴下方、上方的部分（讲「y<0 时」用荧光笔描出来）；只有一条图像时才有
+  if (ax && curves.length === 1) {
+    const c = curves[0];
+    const lo = Math.max(c.lo ?? wx0, wx0);
+    const hi = Math.min(c.hi ?? wx1, wx1);
+    const parts: Record<"below" | "above", P[][]> = { below: [], above: [] };
+    let cur: P[] = [];
+    let sign = 0;
+    let prev: P | null = null;
+    const flush = () => {
+      if (cur.length >= 2 && sign !== 0) {
+        parts[sign < 0 ? "below" : "above"].push(cur);
+      }
+      cur = [];
+    };
+    const N = 240;
+    for (let i = 0; i <= N; i++) {
+      const x = lo + ((hi - lo) * i) / N;
+      let y: number;
+      try {
+        y = c.f(x);
+      } catch {
+        y = NaN;
+      }
+      if (!Number.isFinite(y) || y < wy0 || y > wy1) {
+        flush();
+        sign = 0;
+        prev = null;
+        continue;
+      }
+      const sg = y < 0 ? -1 : y > 0 ? 1 : 0;
+      if (prev && sg !== 0 && sign !== 0 && sg !== sign) {
+        // 过 x 轴：在交点处断开，两边都画到 x 轴上
+        const xz = prev[0] + ((x - prev[0]) * prev[1]) / (prev[1] - y);
+        cur.push(T([xz, 0]));
+        flush();
+        cur.push(T([xz, 0]));
+      }
+      if (sg !== 0) {
+        sign = sg;
+      }
+      cur.push(T([x, y]));
+      prev = [x, y];
+    }
+    flush();
+    const longest = (ps: P[][]) =>
+      ps.reduce((a, b) => (b.length > a.length ? b : a));
+    if (parts.below.length) {
+      const l = longest(parts.below);
+      sk.anchors["x轴下方"] = {
+        kind: "path",
+        parts: parts.below,
+        at: l[Math.floor(l.length / 2)],
+      };
+    }
+    if (parts.above.length) {
+      const l = longest(parts.above);
+      sk.anchors["x轴上方"] = {
+        kind: "path",
+        parts: parts.above,
+        at: l[Math.floor(l.length / 2)],
+      };
+    }
+  }
 
   // 量出实际外框，挪到 (8, 8) 开始
   const extent: P[] = [];

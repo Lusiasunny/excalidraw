@@ -95,9 +95,16 @@ const inclineProgram = (r: RecognizedLike) => {
     /(\d+(?:\.\d+)?)\s*°\s*的斜面/.exec(t)?.[1] ??
     "30";
   const lines = [`模板 斜面 倾角=${deg} 木块=中间`];
-  // 「请画出……」的力是答案，讲到时才画；题目图里本来就有的力（标签里有）一开始就画
-  const asked = /画出|作出|画上/.test(t);
+  // 「请画出……」的力是答案，讲到时才画；题目图里本来就有的力（标签里有）一开始就画。
+  // 同一句里「画出」写在这个力前面，就是要学生画的：识题有时把题干里的 G、F 也当成图上的标签
+  // （12-15 手机测试 P2，原图只有斜面和木块），不能因此一开讲就把答案画出来。
   const labels = new Set((r.figure?.labels ?? []).map((l) => l.text));
+  const askedAt = (i: number) => {
+    const from = Math.max(t.lastIndexOf("。", i), t.lastIndexOf("；", i)) + 1;
+    const before = t.slice(from, i);
+    return /画出|作出|画上/.test(before) && !/已/.test(before);
+  };
+  const asked = /画出|作出|画上/.test(t);
   let step = 0;
   const force = (re: RegExp, def: string, dir: string, from: string) => {
     const m = re.exec(t);
@@ -105,7 +112,7 @@ const inclineProgram = (r: RecognizedLike) => {
       return;
     }
     const name = m[1] ?? def;
-    const s = asked && !labels.has(name) ? ++step : 0;
+    const s = askedAt(m.index) || (asked && !labels.has(name)) ? ++step : 0;
     lines.push(`力 ${name} 从=${from} 方向=${dir}${s ? ` 第${s}步` : ""}`);
   };
   force(/重力\s*([A-Za-z])?/, "G", "竖直向下", "重心");

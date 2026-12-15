@@ -18,7 +18,9 @@ import recorded from "../board-core/lesson/__fixtures__/recognized.json";
 import { teacherEndpoint } from "../api/_lib/teacher/models.js";
 import { planLesson, recognize } from "../api/_lib/teacher/plan.js";
 
-import { ANSWER_MUST, normAnswer } from "./teacher-e2e-lib";
+import { figureConflicts } from "../board-core/lesson/figcheck.js";
+
+import { ANSWER_MUST, marksHit, normAnswer } from "./teacher-e2e-lib";
 
 import type { Recognized } from "../api/_lib/teacher/plan.js";
 
@@ -80,12 +82,17 @@ const run = async (id: string) => {
     const hits = ANSWER_MUST[id].map((alts) =>
       alts.some((a) => all.includes(normAnswer(a))),
     );
+    let conflicts: string[] = [];
     if (plan.figure.program) {
       const fig = buildFigure(plan.figure.program, {
         labels: plan.figure.labels,
       });
       fs.writeFileSync(path.join(outDir, `${id}.svg`), toSVG(fig, 99));
+      if (plan.figure.how === "math") {
+        conflicts = figureConflicts(fig, problem.text, answers.map(String));
+      }
     }
+    const mh = marksHit(id, plan);
     Object.assign(rec, {
       ok: hits.every(Boolean),
       answerHit: `${hits.filter(Boolean).length}/${hits.length}`,
@@ -100,6 +107,9 @@ const run = async (id: string) => {
       issues: plan.issues.map((i) => `${i.kind}：${i.text}`),
       steps: plan.script.steps.length,
       beats: plan.script.steps.reduce((n, s) => n + s.beats.length, 0),
+      marksHit: `${mh.hit}/${mh.of}`,
+      marksMissing: mh.missing,
+      conflicts,
       marks: plan.script.steps.reduce(
         (n, s) => n + s.beats.reduce((m, b) => m + b.marks.length, 0),
         0,
@@ -123,9 +133,11 @@ const run = async (id: string) => {
   console.log(
     `${id} ${rec.ok ? "✓" : "✗"} ${((rec.totalMs as number) / 1000).toFixed(
       1,
-    )}s 答案 ${rec.answerHit ?? "-"} 解题 ${rec.solveModel ?? "-"} 图 ${
-      rec.figure ?? "-"
-    }${
+    )}s 答案 ${rec.answerHit ?? "-"} 标注 ${rec.marksHit ?? "-"}${
+      (rec.marksMissing as string[])?.length
+        ? `（缺 ${(rec.marksMissing as string[]).join(" ")}）`
+        : ""
+    } 解题 ${rec.solveModel ?? "-"} 图 ${rec.figure ?? "-"}${
       (rec.figureErrors as string[])?.length
         ? `（${(rec.figureErrors as string[]).join("；")}）`
         : ""

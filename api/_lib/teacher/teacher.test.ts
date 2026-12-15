@@ -419,6 +419,62 @@ describe("备课（10 道题，假模型回实测录下的输出）", () => {
     const plan = await planLesson(R.M2, ctxFor(fetchImpl));
     expect(plan.figure.how).toBe("math");
   });
+
+  it("图和题目对不上（12-15 M4：∠ABC=30° 画在了 A 处）：圆上的点程序自己挪对，不再调模型", async () => {
+    const bad =
+      "点 B 0 0\n点 A 6 0\n点 O 中点 A B\n点 C 圆上 O r=3 角=120\n线段 A B\n线段 A C\n线段 B C\n长 A C 3\n角 A B C 30";
+    const { fetchImpl, calls } = fakeModels("M4", {
+      figure: ({ n }) => (n === 1 ? bad : REFERENCE.M4.program),
+    });
+    const plan = await planLesson(R.M4, ctxFor(fetchImpl));
+    expect(calls.filter((c) => c.kind === "figure")).toHaveLength(1);
+    expect(plan.figure.how).toBe("math");
+    expect(plan.figure.program).toContain("点 C 圆上 O r=3 角=60");
+    expect(plan.notes.join()).toContain(
+      "图上按题目的角挪了点：C（按 ∠ABC=30°）",
+    );
+  });
+
+  it("图和题目对不上、程序挪不了（点是自己写的坐标）：发回去改，用改好的", async () => {
+    const bad =
+      "点 B 0 0\n点 A 6 0\n点 C 1.5 2.598\n点 O 中点 A B\n圆 O r=3\n线段 A B\n线段 A C\n线段 B C\n长 A C 3\n角 A B C 30";
+    const { fetchImpl, calls } = fakeModels("M4", {
+      figure: ({ n }) => (n === 1 ? bad : REFERENCE.M4.program),
+    });
+    const plan = await planLesson(R.M4, ctxFor(fetchImpl));
+    const figs = calls.filter((c) => c.kind === "figure");
+    expect(figs).toHaveLength(2);
+    expect(figs[1].prompt).toContain("题目说 ∠ABC=30°（顶点是 B）");
+    expect(figs[1].prompt).toContain("写「角 B A C 30」");
+    expect(figs[1].prompt).toContain("不要为了凑答案加「长」");
+    expect(plan.figure.how).toBe("math");
+    expect(plan.figure.program).toBe(REFERENCE.M4.program);
+  });
+
+  it("函数图里模型自己连的线段删掉；画图时知道讲解的步骤（点 P 写在讲到它的那一步）", async () => {
+    const { fetchImpl, calls } = fakeModels("M1", {
+      figure: () => `${REFERENCE.M1.program}\n线段 A C\n线段 B D`,
+    });
+    const plan = await planLesson(R.M1, ctxFor(fetchImpl));
+    expect(plan.figure.program).not.toContain("线段 A C");
+    expect(plan.notes.join()).toContain("去掉题目没说的线段：AC、BD");
+    const fig = calls.find((c) => c.kind === "figure")!;
+    expect(fig.prompt).toContain("讲解的步骤：第1步");
+    expect(fig.prompt).toContain("点 P 2 1 第3步");
+  });
+
+  it("规则画的图解题前就画好：解题提示词里列出图上的名字（C2 的「气体流向」）", async () => {
+    const { fetchImpl, calls } = fakeModels("C2");
+    await planLesson(R.C2, ctxFor(fetchImpl));
+    const solve = calls.find((c) => c.kind === "solve")!;
+    expect(solve.prompt).toContain("气体流向");
+    expect(solve.prompt).toContain("长颈漏斗下端");
+    const m = fakeModels("M1");
+    await planLesson(R.M1, ctxFor(m.fetchImpl));
+    expect(m.calls.find((c) => c.kind === "solve")!.prompt).toContain(
+      "x轴下方",
+    );
+  });
 });
 
 // ─────────────────────────── 问答 ───────────────────────────

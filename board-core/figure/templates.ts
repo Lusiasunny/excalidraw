@@ -392,6 +392,13 @@ const lever = (
       }
     }
   }
+  // 力臂：杠杆水平、力竖直时就是支点到作用点（讲「动力臂是 OB」时描出来；12-15 P1 只标了一个力臂）
+  if (hang && hang !== pivot) {
+    sk.anchors.阻力臂 = { kind: "segment", a: at(pivot), b: at(hang) };
+  }
+  if (pull && pull !== pivot && Math.abs(pullDir[0]) < 1e-9) {
+    sk.anchors.动力臂 = { kind: "segment", a: at(pivot), b: at(pull) };
+  }
   Object.assign(dirs, BASIC_DIRS);
   void pullLabel;
 };
@@ -1579,6 +1586,13 @@ const forces = (
           rightMark(start, add(start, d!), add(start, along), 10),
           ink(1.4, color),
         );
+        // 讲「垂直于斜面」时在这里标直角
+        sk.anchors.垂直 = {
+          kind: "angle",
+          at: start,
+          a: add(start, mul(d!, 30)),
+          b: add(start, mul(along, 30)),
+        };
       }
     });
     sk.step = old.step;

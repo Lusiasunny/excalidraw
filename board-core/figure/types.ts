@@ -62,7 +62,11 @@ export type Anchor =
   | { kind: "segment"; a: P; b: P }
   | { kind: "angle"; at: P; a: P; b: P }
   | { kind: "box"; at: P; w: number; h: number }
-  | { kind: "circle"; at: P; r: number };
+  | { kind: "circle"; at: P; r: number }
+  /**
+   * 一组折线：三角形的三条边（△AOB）、函数图像在 x 轴下方的部分。at 是放箭头、注的位置。
+   */
+  | { kind: "path"; parts: P[][]; at: P };
 
 export interface FigureCheck {
   what: string;

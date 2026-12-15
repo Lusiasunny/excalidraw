@@ -12,6 +12,13 @@
  */
 
 import { buildFigure, measure } from "../../../board-core/figure/index.js";
+import {
+  addCircles,
+  figureConflicts,
+  prunePoints,
+  pruneSegments,
+  repairAngles,
+} from "../../../board-core/lesson/figcheck.js";
 import { planFigure } from "../../../board-core/lesson/figrules.js";
 import { parseModelJson } from "../../../board-core/lesson/json.js";
 import { attachMarks } from "../../../board-core/lesson/marks.js";
@@ -34,6 +41,7 @@ import { nearlyEqual } from "../../../board-core/figure/expr.js";
 import { callModels, hedged, MODELS, ModelError } from "./models.js";
 import {
   choicePrompt,
+  DEFAULT_MARK_NAMES,
   figureFixPrompt,
   mathFigurePrompt,
   RECOGNIZE_PROMPT,
@@ -42,6 +50,7 @@ import {
 } from "./prompts.js";
 
 import type { BuiltFigure } from "../../../board-core/figure/types.js";
+import type { FigurePlan } from "../../../board-core/lesson/figrules.js";
 import type {
   LessonFigure,
   LessonPlan,
@@ -162,12 +171,26 @@ const guessSubject = (t: string) =>
 
 // ─────────────────────────── 图 ───────────────────────────
 
+interface FigureOpts {
+  /** 改图程序（删掉题目没说的点和线段、补上题目说的圆） */
+  prune?: (program: string) => string;
+  /** 内核检查之外，和题目、答案对一下；返回发回给模型改的错误 */
+  check?: (built: BuiltFigure) => string[];
+  /** check 对不上时程序自己改（圆上的点按角挪位置）；改不了返回 null，再发回模型 */
+  repair?: (
+    program: string,
+    built: BuiltFigure,
+  ) => { program: string; note: string } | null;
+}
+
 const runFigure = async (
   ctx: Ctx,
   first: Msg[],
   hints: string[],
+  opts: FigureOpts = {},
 ): Promise<
-  { program: string; built: BuiltFigure; model: string } | { error: string[] }
+  | { program: string; built: BuiltFigure; model: string; note?: string }
+  | { error: string[] }
 > => {
   let messages = first;
   let errors: string[] = [];
@@ -182,15 +205,36 @@ const runFigure = async (
       temperature: 0.1,
       fetchImpl: ctx.fetchImpl,
     });
-    const program = stripThink(r.content).trim();
+    const written = stripThink(r.content).trim();
+    const program = opts.prune ? opts.prune(written) : written;
     const built = buildFigure(program, { labels: hints });
-    if (!built.errors.length && built.prims.length) {
+    errors = built.errors.length
+      ? built.errors
+      : !built.prims.length
+      ? ["图是空的"]
+      : opts.check?.(built) ?? [];
+    if (!errors.length) {
       return { program, built, model: r.model };
     }
-    errors = built.errors.length ? built.errors : ["图是空的"];
+    const fixed = !built.errors.length && opts.repair?.(program, built);
+    if (fixed) {
+      const again = buildFigure(fixed.program, { labels: hints });
+      if (
+        !again.errors.length &&
+        again.prims.length &&
+        !opts.check?.(again).length
+      ) {
+        return {
+          program: fixed.program,
+          built: again,
+          model: r.model,
+          note: fixed.note,
+        };
+      }
+    }
     messages = [
       ...messages,
-      { role: "assistant", content: program },
+      { role: "assistant", content: written },
       { role: "user", content: figureFixPrompt(errors) },
     ];
   }
@@ -253,9 +297,10 @@ const solveWith = async (
   spec: ModelSpec,
   ctx: Ctx,
   signal: AbortSignal,
+  names: string,
 ): Promise<Candidate> => {
   const t0 = Date.now();
-  const messages: Msg[] = [{ role: "user", content: solvePrompt(rec) }];
+  const messages: Msg[] = [{ role: "user", content: solvePrompt(rec, names) }];
   const r = await callModels(ctx.ep, [spec], messages, {
     deadline: ctx.deadline,
     timeoutMs: 75_000,
@@ -331,6 +376,7 @@ const solve = async (
   rec: Recognized,
   ctx: Ctx,
   notes: string[],
+  names = DEFAULT_MARK_NAMES,
 ): Promise<Candidate> => {
   const t0 = Date.now();
   const specs = MODELS.solve();
@@ -339,7 +385,7 @@ const solve = async (
   const results: (Candidate | null)[] = specs.map(() => null);
   const errors: string[] = [];
   const settled = specs.map((spec, i) =>
-    solveWith(rec, spec, ctx, ctrl.signal).then(
+    solveWith(rec, spec, ctx, ctrl.signal, names).then(
       (c) => {
         results[i] = c;
       },
@@ -420,7 +466,13 @@ const solve = async (
     // 没有能改的底稿：让收费模型从头再解一次（时间够的话）
     if (ctx.deadline - Date.now() > 40_000) {
       try {
-        const c = await solveWith(rec, spec, ctx, new AbortController().signal);
+        const c = await solveWith(
+          rec,
+          spec,
+          ctx,
+          new AbortController().signal,
+          names,
+        );
         notes.push(`重解：${c.model} ${c.ok ? "通过验算" : "没过"}`);
         if (
           c.script.steps.length >= 2 &&
@@ -449,7 +501,7 @@ const solve = async (
         ctx.ep,
         [spec],
         [
-          { role: "user", content: solvePrompt(rec) },
+          { role: "user", content: solvePrompt(rec, names) },
           { role: "assistant", content: stripThink(worst.raw) },
           { role: "user", content: fixRequest(v0) },
         ],
@@ -537,6 +589,41 @@ const makeChoice = async (
 
 // ─────────────────────────── 备课 ───────────────────────────
 
+/**
+ * 解题时告诉模型「标」能用哪些名字：图已经按规则画好（斜面、光具座、装置）就列出图上的名字；
+ * 还没画的按图的种类说（12-15 手机测试 C2 图上有「气体流向」，模型不知道，标了「圈 试管」）。
+ */
+const markNames = (
+  rec: Recognized,
+  fp: FigurePlan,
+  fig: BuiltFigure | null,
+) => {
+  if (fig) {
+    const keys = Object.keys(fig.anchors).filter(
+      (k) => !/^\d+cm$/.test(k) && !["电路", "杠杆", "光具座"].includes(k),
+    );
+    const ticks = Object.keys(fig.anchors).some((k) => /^\d+cm$/.test(k));
+    return `图上的这些名字：${keys.join("、")}${
+      ticks ? "；光具座上的刻度写成「20cm」" : ""
+    }`;
+  }
+  if (fp.how === "model" && fp.template === "杠杆") {
+    return "配图里的点名、两个点名连成的线段（如 OA）、支点、动力臂、阻力臂";
+  }
+  if (fp.how === "model" && fp.template === "电路") {
+    return "配图里的元件名（如 R1、V、A、S）、电流方向";
+  }
+  if (fp.how === "math") {
+    const fn =
+      /函数/.test(rec.figure?.kind ?? "") ||
+      /函数|抛物线|直线\s*y/.test(rec.text);
+    return `${DEFAULT_MARK_NAMES}、△加三个点名（如 △AOB）${
+      fn ? "；函数图像在 x 轴下方、上方的部分写「x轴下方」「x轴上方」" : ""
+    }`;
+  }
+  return DEFAULT_MARK_NAMES;
+};
+
 export const planLesson = async (
   rec: Recognized,
   ctx: Ctx,
@@ -567,18 +654,21 @@ export const planLesson = async (
   });
 
   emit({ type: "status", text: "老师在解题" });
+  // 规则画的图（斜面、光具座、装置）不调模型，先画好，解题时就能告诉模型图上有哪些名字
+  const ruleFig =
+    fp.how === "rule" ? buildFigure(fp.program, { labels: hints }) : null;
   // 物理化学的图：和解题同时
   const figTask = (async () => {
     if (fp.how === "rule") {
-      built = buildFigure(fp.program, { labels: hints });
-      figure = built.errors.length
-        ? photo(`模板「${fp.template}」没画成`, built.errors)
+      built = ruleFig;
+      figure = ruleFig!.errors.length
+        ? photo(`模板「${fp.template}」没画成`, ruleFig!.errors)
         : {
             program: fp.program,
             how: "rule",
             labels: hints,
             errors: [],
-            checks: built.checks,
+            checks: ruleFig!.checks,
           };
       if (figure.how === "photo") {
         built = null;
@@ -615,7 +705,12 @@ export const planLesson = async (
     }
   })();
 
-  const best = await solve(rec, ctx, notes);
+  const best = await solve(
+    rec,
+    ctx,
+    notes,
+    markNames(rec, fp, ruleFig && !ruleFig.errors.length ? ruleFig : null),
+  );
   timings.solve = Date.now() - t0;
   await figTask;
 
@@ -632,17 +727,74 @@ export const planLesson = async (
     const solved = Object.entries(best.script.answers)
       .map(([k, v]) => `（${k}）${v}`)
       .join("；");
+    const said = [
+      rec.text,
+      ...(rec.figure?.objects ?? []),
+      ...(rec.figure?.relations ?? []),
+    ].join("\n");
+    const answers = Object.values(best.script.answers).map(String);
+    // 点：题目、图上的字、讲解里说到的都算（讲解里说到的点要画，例如 M3 的 P）
+    const saidAll = [
+      said,
+      ...hints,
+      ...answers,
+      ...best.script.steps.flatMap((st) => [
+        st.title,
+        ...st.beats.flatMap((b) => [b.say, ...b.write]),
+      ]),
+    ].join("\n");
     try {
       const r = await runFigure(
         ctx,
-        [{ role: "user", content: mathFigurePrompt(rec, solved) }],
+        [
+          {
+            role: "user",
+            content: mathFigurePrompt(
+              rec,
+              solved,
+              best.script.steps.map((st) => st.title),
+            ),
+          },
+        ],
         hints,
+        {
+          prune: (p) => {
+            const pts = prunePoints(p, saidAll);
+            if (pts.dropped.length) {
+              notes.push(
+                `图里去掉题目和讲解都没说的点：${pts.dropped.join("、")}`,
+              );
+            }
+            const x = pruneSegments(pts.program, said);
+            if (x.dropped.length) {
+              notes.push(`图里去掉题目没说的线段：${x.dropped.join("、")}`);
+            }
+            const y = addCircles(x.program, rec.text);
+            if (y.added.length) {
+              notes.push(`图里补上题目说的圆：${y.added.join("、")}`);
+            }
+            return y.program;
+          },
+          check: (b) => figureConflicts(b, rec.text, answers),
+          repair: (p, b) => {
+            const x = repairAngles(p, b, rec.text);
+            return x
+              ? {
+                  program: x.program,
+                  note: `图上按题目的角挪了点：${x.moved.join("、")}`,
+                }
+              : null;
+          },
+        },
       );
       if ("error" in r) {
         figure = photo("图程序两次都没过检查", r.error);
       } else {
         built = r.built;
         figModel = r.model;
+        if (r.note) {
+          notes.push(r.note);
+        }
         figure = {
           program: r.program,
           how: "math",
@@ -675,9 +827,13 @@ export const planLesson = async (
     issues = [...issues, ...extra];
     passed = [...new Set([...passed, ...v.passed])];
   }
-  const dropped = attachMarks(best.script, fig);
-  if (dropped) {
-    notes.push(`模型写的标注有 ${dropped} 个对不上图上的名字，改用自动标注`);
+  const lost = attachMarks(best.script, fig);
+  if (lost.length) {
+    notes.push(
+      `模型写的标注有 ${lost.length} 个对不上图上的名字（${[...new Set(lost)]
+        .slice(0, 6)
+        .join("、")}），改用自动标注`,
+    );
   }
   const tryIt = (await choiceTask) ?? baseTry;
   timings.total = Date.now() - t0;

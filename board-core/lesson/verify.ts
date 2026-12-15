@@ -186,6 +186,26 @@ export const checkBalance = (src: string): boolean | null => {
   return true;
 };
 
+/** 方程式两边各有哪些物质（不看系数）：「KMnO4 -> K2MnO4 + MnO2 + O2」和配平后的相同 */
+const speciesKey = (src: string): string | null => {
+  const s = normalizeEquation(src);
+  const sides = s
+    ?.split("⇒")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!sides || sides.length < 2) {
+    return null;
+  }
+  const names = (side: string) =>
+    side
+      .split(/\s*\+\s*/)
+      .map((x) => x.replace(/\((s|l|g|aq)\)/g, "").replace(/\s+/g, ""))
+      .map((x) => x.replace(/^\d+/, ""))
+      .sort()
+      .join("+");
+  return `${names(sides[0])}⇒${names(sides[sides.length - 1])}`;
+};
+
 /** 一行里的化学方程式（\ce{…} 或带等号/箭头的化学式） */
 export const equationsIn = (line: string): string[] => {
   const out: string[] = [];
@@ -453,18 +473,39 @@ export const verifyScript = ({
     ...Object.values(script.answers).flatMap(equationsIn),
     ...Object.values(filled).flatMap(equationsIn),
   ]);
+  const answerEqs = new Set([
+    ...Object.values(script.answers).flatMap(equationsIn),
+    ...Object.values(filled).flatMap(equationsIn),
+  ]);
+  const balanced = [...eqs].filter((e) => checkBalance(e) === true);
   for (const e of eqs) {
     const ok = checkBalance(e);
-    if (ok === false) {
+    // 板书上先写反应物、生成物，下一句再配平（12-15 C1 讲法）：配平后的也写了就不算错；答案里的必须平
+    const skeleton =
+      ok === false &&
+      !answerEqs.has(e) &&
+      speciesKey(e) !== null &&
+      balanced.some((b) => speciesKey(b) === speciesKey(e));
+    if (skeleton) {
+      passed.push(
+        `方程式「${normalizeEquation(e)}」是配平前的样子，后面写了配平的`,
+      );
+    } else if (ok === false) {
       issues.push({ kind: "配平", text: `方程式「${e}」没有配平` });
     } else if (ok) {
       passed.push(`方程式配平：${normalizeEquation(e)}`);
     }
   }
 
-  // 几何答案和图量出来的一致（例如 CD=4.8）
+  // 几何答案和图量出来的一致（例如 CD=4.8）。题目没编号但答案写了两行（M4「求 AB 和 BC」）也都对一下
   if (measure) {
-    for (let k = 1; k <= n; k++) {
+    const parts = [
+      ...new Set([
+        ...Array.from({ length: n }, (_, i) => i + 1),
+        ...Object.keys(script.answers).map(Number),
+      ]),
+    ].sort((a, b) => a - b);
+    for (const k of parts) {
       const a = filled[k] ?? script.answers[k] ?? "";
       for (const m of a
         .replace(/\$/g, "")

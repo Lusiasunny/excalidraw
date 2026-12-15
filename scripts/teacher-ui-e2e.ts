@@ -26,13 +26,17 @@ import { signInvite } from "../api/_lib/teacher/invite";
 import { memoryTeacherStore } from "../api/_lib/teacher/store";
 import { handle } from "../api/lesson";
 
+import { buildFigure } from "../board-core/figure/index";
 import problemsFixture from "../board-core/lesson/__fixtures__/problems.json";
+import { figureConflicts } from "../board-core/lesson/figcheck";
 
 import {
   answerHits,
   BASE,
   env,
   fakeModels,
+  labelMissing,
+  marksHit,
   photoFor,
   SECRET,
   sleep,
@@ -221,10 +225,11 @@ const run = async (id: string, mode: string): Promise<RunResult> => {
           .replace(/第\s*\d+\s*题图/g, "");
         const diff = textDiff(clean, want.text);
         const labels = (got.figure?.labels ?? []).map((l) => l.text.trim());
-        const missing = want.figureLabels.filter((l) => !labels.includes(l));
+        const missing = labelMissing(want.figureLabels, labels);
         Object.assign(live, {
           recognizeModel: j.model,
           textDiff: Math.round(diff * 1000) / 10,
+          labels,
           missingLabels: missing,
         });
         if (diff > 0.05) {
@@ -424,7 +429,24 @@ const run = async (id: string, mode: string): Promise<RunResult> => {
       const emptyStep = doc.script.steps.filter(
         (s) => !s.beats.some((b) => b.say),
       ).length;
+      const mh = marksHit(id, doc);
+      const conflicts =
+        doc.figure.how === "math"
+          ? figureConflicts(
+              buildFigure(doc.figure.program, { labels: doc.figure.labels }),
+              doc.problem.text,
+              answers.map(String),
+            )
+          : [];
+      if (mh.missing.length) {
+        res.notes.push(`图上没标：${mh.missing.join(" ")}`);
+      }
+      if (conflicts.length) {
+        res.errors.push(`图和题目对不上：${conflicts.join("；")}`);
+      }
       Object.assign(live, {
+        marksHit: `${mh.hit}/${mh.of}`,
+        marksMissing: mh.missing,
         answers,
         answerHit: `${hit.hit}/${hit.of}`,
         figure: doc.figure.how,
