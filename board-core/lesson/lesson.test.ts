@@ -5,6 +5,7 @@ import scripts from "./__fixtures__/scripts.json";
 import {
   addCircles,
   figureConflicts,
+  pruneLengths,
   pruneSegments,
   repairAngles,
 } from "./figcheck";
@@ -377,6 +378,26 @@ describe("漏标（12-15 手机测试 10 道题逐句看出来的）", () => {
     const free = "点 B 0 0\n点 A 6 0\n点 C 1.5 2.6\n点 O 3 0\n线段 A B";
     expect(addCircles(free, P.M4.text).program).toContain("圆 O C");
     expect(addCircles(free, "AB 是 ⊙O 的直径").program).toContain("圆 O A");
+  });
+
+  it("M4：题目没给的「长」删掉（12-15 预览手机：模型写了答案的长度，内核报比例不对，图退回照片）", () => {
+    const bad = `${M4_BAD}\n长 A B 6\n长 B C 5.2`;
+    expect(buildFigure(bad).errors.length).toBeGreaterThan(0);
+    const r = pruneLengths(bad, P.M4.text);
+    expect(r.dropped).toEqual(["AB=6", "BC=5.2"]);
+    expect(r.program).toContain("长 A C 3");
+    const fig = buildFigure(r.program);
+    expect(fig.errors).toEqual([]);
+    // 删完以后角不对，由 repairAngles 挪 C（下一条用例）
+    expect(repairAngles(r.program, fig, P.M4.text)?.moved).toEqual([
+      "C（按 ∠ABC=30°）",
+    ]);
+    // 题目里有的数不删（「边长为 4」「AC = 6 cm」）；写成式子的不动
+    expect(
+      pruneLengths("长 A B 4\n长 A C 6cm", "正方形 ABCD 的边长为 4，AC = 6 cm")
+        .dropped,
+    ).toEqual([]);
+    expect(pruneLengths("长 A B 2*sqrt(3)", "AB = 2√3").dropped).toEqual([]);
   });
 
   it("M4：圆上的点按题目的角挪到对的位置（不再调模型）", () => {

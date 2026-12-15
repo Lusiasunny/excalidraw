@@ -15,6 +15,7 @@ import { buildFigure, measure } from "../../../board-core/figure/index.js";
 import {
   addCircles,
   figureConflicts,
+  pruneLengths,
   prunePoints,
   pruneSegments,
   repairAngles,
@@ -759,7 +760,11 @@ export const planLesson = async (
         hints,
         {
           prune: (p) => {
-            const pts = prunePoints(p, saidAll);
+            const len = pruneLengths(p, rec.text);
+            if (len.dropped.length) {
+              notes.push(`图里去掉题目没给的长度：${len.dropped.join("、")}`);
+            }
+            const pts = prunePoints(len.program, saidAll);
             if (pts.dropped.length) {
               notes.push(
                 `图里去掉题目和讲解都没说的点：${pts.dropped.join("、")}`,

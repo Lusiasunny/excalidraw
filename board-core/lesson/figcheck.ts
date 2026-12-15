@@ -206,6 +206,40 @@ export const pruneSegments = (
   return { program: kept.join("\n"), dropped };
 };
 
+/**
+ * 「长」只能写题目给的长度（提示词里写了，模型不总照做）：数值在题目里没出现过的「长」删掉。
+ * 「长」不画出来，只用来查比例，删掉不改图；答案的长度另由 figureConflicts 按题目给的长度量。
+ * 12-15 预览手机 M4：模型两次都写了「长 A B 6」「长 B C 5.2」（答案），和题目给的 AC=3 比例对不上，
+ * 内核报错，图退回照片，直角标不上。值写成式子（「长 A B 2*sqrt(3)」）的不动。
+ */
+export const pruneLengths = (
+  program: string,
+  problem: string,
+): { program: string; dropped: string[] } => {
+  const nums = (plain(problem).match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const dropped: string[] = [];
+  const kept = program.split(/\r?\n/).filter((l) => {
+    const m = /^\s*长\s+(.+)$/.exec(l);
+    if (!m) {
+      return true;
+    }
+    const toks = m[1].trim().split(/\s+/);
+    const vi = toks.findIndex((t) =>
+      /^\d+(?:\.\d+)?(?:cm|mm|dm|km|m)?$/.test(t),
+    );
+    if (vi < 0) {
+      return true;
+    }
+    const v = parseFloat(toks[vi]);
+    if (nums.some((n) => Math.abs(n - v) < 1e-9)) {
+      return true;
+    }
+    dropped.push(`${toks.filter((_, i) => i !== vi).join("")}=${toks[vi]}`);
+    return false;
+  });
+  return { program: kept.join("\n"), dropped };
+};
+
 /** 文字里说到的点名：「D(1, -4)」的 D，「AB」拆成 A、B */
 const saidPoints = (text: string) => {
   const out = new Set<string>();
