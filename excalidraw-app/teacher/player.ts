@@ -338,11 +338,15 @@ export class Player {
         this.go("planning");
       }
       const doc = await this.lessonReady();
+      // 备课结果到了以后分几帧做：收到结果、排公式、开始写第一步各占一帧，不挤进同一帧
+      // （12-15 预览手机 P3 两次：备课结果的回调连着排公式、写第 0 步，一帧 50–60 ms）
+      await nextFrame();
       this.event("lesson_start", {
         data: { subject: doc.problem.subject, replay: this.replayMode },
       });
       await this.figTask;
       await this.prepareTex(doc);
+      await nextFrame();
       this.go("speaking");
       if (doc.confidence === "unsure") {
         await this.say("这道题我还没有完全把握，讲完请你对一下答案。");
