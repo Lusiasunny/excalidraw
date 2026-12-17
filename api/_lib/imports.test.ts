@@ -3,6 +3,7 @@
  * （ERR_MODULE_NOT_FOUND）。本机 vite-node / vitest 会自己补扩展名，测不出来，所以这里把 api/*.ts
  * 引到的所有文件走一遍，查每个相对 import 都带扩展名、文件真的在。
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -64,4 +65,13 @@ describe("api/ 的 import", () => {
     expect(seen.size).toBeGreaterThan(20);
     expect(bad).toEqual([]);
   });
+  it("像 Vercel 那样逐个转成 ESM、用裸 Node 加载每个函数并切一个字体小包（scripts/check-api-esm.mjs）", () => {
+    const r = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "scripts/check-api-esm.mjs")],
+      { encoding: "utf8" },
+    );
+    expect(r.stdout + r.stderr).toContain('{"bad":[]}');
+    expect(r.status).toBe(0);
+  }, 60_000);
 });

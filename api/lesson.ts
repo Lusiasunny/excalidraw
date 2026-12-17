@@ -999,7 +999,12 @@ const route = async (
         if (e instanceof ModelError) {
           throw e;
         }
-        console.info(`[lesson] similar failed`);
+        // 原因是固定的几句（格式不对、答案和解法最后一步对不上…），不含题目
+        const why =
+          e instanceof Error && e.message.startsWith("同类题没出好：")
+            ? e.message.slice("同类题没出好：".length)
+            : errKind(e);
+        console.info(`[lesson] similar failed: ${why}`);
         return fail(502, "similar_failed", "同类题没出好，再试一次");
       }
     }
