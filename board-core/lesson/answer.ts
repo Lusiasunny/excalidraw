@@ -33,7 +33,13 @@ export const parseAnswer = (
   const card: string[] = [];
   let mark: Mark | null = null;
   const loose: string[] = [];
-  for (const raw of stripThink(text).split(/\r?\n/)) {
+  // 模型有时把几条写在同一行（「卡：勾股定理… 卡：AB² = 100 卡：AB = 10」，12-18 预览上真模型）：
+  // 空格后面紧跟着「说：」「卡：」「标：」「步：」的地方当换行
+  const lines = stripThink(text).replace(
+    /[ \t\u3000]+(?=(?:\*\*)?\s*(?:说|卡|标|步)\s*(?:\*\*)?\s*[：:])/g,
+    "\n",
+  );
+  for (const raw of lines.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) {
       continue;

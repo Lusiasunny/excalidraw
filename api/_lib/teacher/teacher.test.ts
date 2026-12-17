@@ -516,6 +516,22 @@ describe("打断提问的回答", () => {
     });
     expect(parseAnswer("说：好\n标：圈 E", anchors).mark).toBeNull();
   });
+  it("几条写在同一行也分开（12-18 预览上真模型的输出）", () => {
+    const a = parseAnswer(
+      "步：1\n说：两条直角边知道了，用勾股定理。 卡：勾股定理：斜边² = 直角边₁² + 直角边₂² 卡：AB² = 6² + 8² = 36 + 64 = 100 卡：AB = √100 = 10",
+      anchors,
+    );
+    expect(a.say).toEqual(["两条直角边知道了，用勾股定理。"]);
+    expect(a.card).toEqual([
+      "勾股定理：斜边² = 直角边₁² + 直角边₂²",
+      "AB² = 6² + 8² = 36 + 64 = 100",
+      "AB = √100 = 10",
+    ]);
+    // 行中间没有空格的「…定理：…」不拆
+    expect(parseAnswer("卡：勾股定理：a² + b² = c²").card).toEqual([
+      "勾股定理：a² + b² = c²",
+    ]);
+  });
   it("没按格式写：整段当「说」，卡片用第一句", () => {
     const a = parseAnswer(
       "因为三角形面积可以用两种方法算。所以 CD=4.8。",

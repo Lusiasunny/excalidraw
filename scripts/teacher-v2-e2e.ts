@@ -276,7 +276,8 @@ const run = async (id: string, mode: string): Promise<Result> => {
     calls: [],
   };
   const store = memoryTeacherStore();
-  const day = new Date().toISOString().slice(5, 10).replace("-", "");
+  // LIVE 每次都是新学生（同一天跑第二遍时，欢迎页只在第一次出现）
+  const day = new Date().toISOString().slice(5, 16).replace(/[-T:]/g, "");
   const student = LIVE
     ? `e2e-v2${id.toLowerCase()}${mode === "phone" ? "p" : "d"}-${day}`
     : `e2e-ui2${id.toLowerCase()}${mode === "phone" ? "p" : "d"}`;
@@ -354,7 +355,20 @@ const run = async (id: string, mode: string): Promise<Result> => {
         }),
     );
   }
+  /** LIVE：同类题的标准答案（从接口回的内容里拿，真模型每次出的题不一样） */
+  let similarAnswer = "";
   if (LIVE) {
+    page.on("response", async (r) => {
+      if (
+        r.url().includes("/api/lesson") &&
+        (r.request().postData() ?? "").includes('"op":"similar"')
+      ) {
+        const j = (await r.json().catch(() => null)) as {
+          answer?: string;
+        } | null;
+        similarAnswer = j?.answer ?? "";
+      }
+    });
     page.on("request", (req) => {
       const raw = req.postData() ?? "";
       if (!req.url().includes("/api/lesson") || !raw.includes('"op":"')) {
@@ -904,7 +918,9 @@ const run = async (id: string, mode: string): Promise<Result> => {
     // 15 同类题
     await click(/做一道同类题/);
     await page.getByText("你的答案").waitFor({ timeout: 15_000 * SLOW });
-    await page.locator(".pg-15 input.field").fill("CD = 60/13");
+    await page
+      .locator(".pg-15 input.field")
+      .fill(LIVE ? similarAnswer || "不会" : "CD = 60/13");
     await page.locator(".pg-15 input.field").press("Enter");
     await page
       .getByText(/对了 · 用时/)
