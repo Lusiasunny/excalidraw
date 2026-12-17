@@ -4,7 +4,11 @@
  */
 import { buildFigure } from "../../../board-core/figure/index.js";
 import { handText } from "../../../board-core/lesson/hand.js";
-import { chainsIn, numericValue } from "../../../board-core/lesson/verify.js";
+import {
+  chainsIn,
+  numericValue,
+  unknownLetters,
+} from "../../../board-core/lesson/verify.js";
 
 import { callModels, MODELS } from "./models.js";
 
@@ -48,6 +52,7 @@ export const similarPrompt = (doc: LessonDoc): Msg[] => {
       role: "system",
       content:
         "你是初中数理化老师，给刚讲完一道题的学生出一道同类题巩固：同一个方法、换数，不换题型，只问一问。" +
+        "原题有几问时，新题也只问一问：出和原题最后一问同类的那一问，前面要用到的条件直接写进题目。" +
         "数要选得让每一步都算得出整数或简单分数（分母不超过 20）。不用 LaTeX：分数写 a/b，根号写 √( )，平方写 x²。",
     },
     {
@@ -73,6 +78,24 @@ const field = (lines: string[], k: string) =>
     .filter((l) => l.startsWith(`${k}：`) || l.startsWith(`${k}:`))
     .map((l) => l.slice(k.length + 1).trim());
 
+const LABEL = /^(题|答|同|法|解|评|图)[：:]/;
+
+/**
+ * 题目可能写成几行：「题：……」后面跟「(1) ……」「(2) ……」。接到下一项之前的都算题目
+ * （12-18 只取了第一行，学生看到的题没有问题）。
+ */
+const problemText = (lines: string[]) => {
+  const i = lines.findIndex((l) => /^题[：:]/.test(l));
+  if (i < 0) {
+    return undefined;
+  }
+  const out = [lines[i].slice(2).trim()];
+  for (let j = i + 1; j < lines.length && !LABEL.test(lines[j]); j++) {
+    out.push(lines[j]);
+  }
+  return out.filter(Boolean).join("\n") || undefined;
+};
+
 export const parseSimilar = (
   content: string,
   subject: Recognized["subject"],
@@ -82,7 +105,7 @@ export const parseSimilar = (
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*[-*]\s*/, "").trim())
     .filter(Boolean);
-  const text = field(lines, "题")[0];
+  const text = problemText(lines);
   const answer = field(lines, "答")[0];
   if (!text || !answer || /\$|\\frac|\\sqrt/.test(text + answer)) {
     return null;
@@ -140,10 +163,11 @@ const simple = (v: number) => {
 };
 
 /** 答案里最后的那个数（「CD = 60/13」→ 4.615…） */
-const answerValue = (a: string) => {
+const answerValue = (a: string, unknown?: Set<string>) => {
   const parts = a.split(/=|＝/);
   return numericValue(
     parts[parts.length - 1].replace(/[a-zA-Z°Ω]+$/, "").trim(),
+    unknown,
   );
 };
 
@@ -155,9 +179,20 @@ export const checkSimilar = (s: SimilarProblem): string | null => {
   if (s.lines.length < 1) {
     return "没有解法";
   }
+  // 只问一问：判答只认一个答案，几问的题她怎么答都对不上
+  if (
+    (s.problem.text.match(/[（(]\s*[1-9]\s*[)）]/g) ?? []).length >= 2 ||
+    /[｜|]/.test(s.answer)
+  ) {
+    return "问了不止一问，只留一问";
+  }
   let last: number | null = null;
+  // 新题、答案、各行里单独出现的字母是未知数（「点 P(m, 2)」的 m），不当单位删
+  const unknown = unknownLetters(
+    [s.problem.text, s.answer, ...s.lines].join("\n"),
+  );
   for (const line of s.lines) {
-    for (const c of chainsIn(line)) {
+    for (const c of chainsIn(line, unknown)) {
       // 只比相邻的两段：中间隔着带未知数的（「½×5×12 = ½×13×CD」里的 ½×13×CD 算不出数）就重新开始，
       // 不能拿 30 去和后面的 60/13 比（12-18 预览上真模型出的对题全被这样判成算错）
       let prev: number | null = null;
@@ -177,7 +212,7 @@ export const checkSimilar = (s: SimilarProblem): string | null => {
       }
     }
   }
-  const av = answerValue(s.answer);
+  const av = answerValue(s.answer, unknown);
   if (av !== null) {
     if (!simple(av)) {
       return "答案不是简单的数";

@@ -249,13 +249,34 @@ export const equationsIn = (line: string): string[] => {
 const UNIT =
   /(\d|\))\s*(\\Omega|\\,|cm²|cm³|cm|mm|km|kg|g|mL|L|m²|m³|m\/s|m|N|V|A|Ω|W|J|s|Pa|°C|℃|°)(?![a-zA-Z])/g;
 
-/** 只含数字和运算的部分算出值，含字母的返回 null */
-export const numericValue = (part: string): number | null => {
+/**
+ * 上下文里单独出现（前面不是数）的 m、s、A、N、V、W、J、L、g 是未知数，不能当单位删掉：
+ * 「P(m, 2)」「m = 2」里有单独的 m，「2 = -1/2m + 3」的 m 就不当「米」删了再算（12-18 同类题的对题被判成算错）；
+ * 物理「W = 10 N × 2 m = 20 J」里 N、m、J 都只跟在数后面，照样当单位。
+ */
+export const unknownLetters = (text: string): Set<string> => {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?<![A-Za-z])([msANVWJLg])(?![A-Za-z])/g)) {
+    const before = text.slice(0, m.index).replace(/\s+$/, "");
+    if (!/[\d)）/]$/.test(before)) {
+      out.add(m[1]);
+    }
+  }
+  return out;
+};
+
+/** 只含数字和运算的部分算出值，含字母的返回 null；unknown 里的字母（未知数）不当单位删 */
+export const numericValue = (
+  part: string,
+  unknown?: Set<string>,
+): number | null => {
   let s = part
     .replace(/\$/g, "")
     .replace(/\\[,;!]|\\quad/g, "")
     .replace(/\\text\{[^{}]*\}/g, "")
-    .replace(UNIT, "$1")
+    .replace(UNIT, (all: string, pre: string, unit: string) =>
+      unknown?.has(unit) ? all : pre,
+    )
     .replace(/\\(approx|text)/g, "")
     .trim();
   s = s.replace(/[。，,；;]+$/, "");
@@ -276,8 +297,11 @@ export interface Chain {
   values: (number | null)[];
 }
 
-/** 「CD=\frac{6×8}{10}=4.8」拆成等号链 */
-export const chainsIn = (line: string): Chain[] => {
+/** 「CD=\frac{6×8}{10}=4.8」拆成等号链；unknown 默认只看这一行 */
+export const chainsIn = (
+  line: string,
+  unknown: Set<string> = unknownLetters(line),
+): Chain[] => {
   if (equationsIn(line).length) {
     return [];
   }
@@ -291,7 +315,11 @@ export const chainsIn = (line: string): Chain[] => {
       continue;
     }
     const parts = seg.split(/=|≈/).map((p) => p.trim());
-    out.push({ line, parts, values: parts.map(numericValue) });
+    out.push({
+      line,
+      parts,
+      values: parts.map((x) => numericValue(x, unknown)),
+    });
   }
   return out;
 };
@@ -420,10 +448,11 @@ export const verifyScript = ({
     }
   }
 
-  // 板书里的算式
+  // 板书里的算式（题目里单独出现的字母是未知数，不当单位）
   const values: number[] = [];
+  const unknown = unknownLetters([problem, ...writes].join("\n"));
   for (const w of writes) {
-    for (const c of chainsIn(w)) {
+    for (const c of chainsIn(w, unknown)) {
       let prev: { v: number; p: string } | null = null;
       c.values.forEach((v, i) => {
         if (v === null) {

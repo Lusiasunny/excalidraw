@@ -24,6 +24,7 @@ import { qaAsk } from "../../board-core/lesson/qa";
 import { recheckStep } from "../../board-core/lesson/recheck";
 
 import { api, ApiError } from "./api";
+import { looksLikeQuestion } from "./question";
 import { loadFontPack } from "./font";
 import { Ctl } from "./board";
 import { C } from "./stage";
@@ -133,11 +134,6 @@ interface Pending {
 class Leave extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** 「为什么」「怎么」开头、问号结尾：是在问问题，不是在回答老师问你 */
-export const looksLikeQuestion = (s: string) =>
-  /[?？]\s*$/.test(s) ||
-  /^(为什么|为啥|怎么|如何|什么是|啥|能不能|可以|老师)/.test(s.trim());
 
 const HINT = "提示一下";
 const IMG = "\u0000img:";
