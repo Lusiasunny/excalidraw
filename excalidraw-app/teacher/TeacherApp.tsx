@@ -1,44 +1,56 @@
 /**
- * AI 讲题（/teacher）：拍题 → 识题确认 → 老师边讲边写。交互参考 Gauth：首页一个大的拍题按钮，
- * 识题后先确认题目，讲题页一边是老师（字幕、状态、控制、提问），一边是白板；手机上老师条在上、提问栏在下。
+ * AI 讲题 v2（/teacher）：欢迎 → 首页 → 拍题 → 框题 → 正在看题 → 题目对吗 → 选模式 → 讲题板 → 讲完以后。
+ * 页面照 讲题版/设计/完整流程 的 21 页原型；讲题板见 Lesson.tsx。
  *
  * 只在 /teacher 路径按需加载，原来的白板页面不受影响（excalidraw-app/index.tsx）。
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-
-import {
-  Excalidraw,
-  exportScene,
-  viewportCoordsToSceneCoords,
-} from "@excalidraw/excalidraw";
-
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-
-import { buildFigure } from "../../board-core/figure/index";
-import { toSVG } from "../../board-core/figure/svg";
-import { planFigure } from "../../board-core/lesson/figrules";
-import { plainText } from "../../board-core/teach/write";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError, EventLog, planLesson, takeInvite } from "./api";
-import { Board, loadMathJax, warmMathJax } from "./board";
-import { downscale, imageFromPaste, loadPhoto, savePhoto } from "./photo";
-import { Player, STATUS_TEXT } from "./player";
-import { TESTING } from "./testKnob";
-import { Speaker } from "./tts";
+import { loadFallback, loadFontPack } from "./font";
+import {
+  allProgress,
+  getProgress,
+  saveProgress,
+  cachedPrefs,
+  cachePrefs,
+  DEFAULT_PREFS,
+  isFull,
+  markFull,
+  readPrefs,
+  wipeLocal,
+} from "./local";
+import Lesson from "./Lesson";
+import {
+  AskList,
+  Mine,
+  PickProblem,
+  NotSubject,
+  ReportPage,
+  Settings,
+  Similar,
+  Summary,
+} from "./pages/after";
+import {
+  Capture,
+  Confirm,
+  Crop,
+  ModePick,
+  Reading,
+  Welcome,
+  cropPhoto,
+} from "./pages/flow";
+import { Home } from "./pages/home";
+import { downscale, loadPhoto, savePhoto } from "./photo";
 
-import "./teacher.scss";
+import "./teacher2.scss";
 
-import type { Report } from "./api";
-import type { PlayerState, QA } from "./player";
+import type { AskRecord } from "./api";
+import type { PastAsk } from "./player2";
+import type { CheckState } from "./pages/flow";
+import type { Tab } from "./pages/home";
+import type { TPrefs } from "./local";
 import type {
-  Glyphs,
   LessonDoc,
   LessonFigure,
   LessonSummary,
@@ -46,9 +58,9 @@ import type {
   Recognized,
 } from "../../board-core/lesson/doc";
 
-// ───────────────────────── 备课会话（识题后马上开始，学生确认时多半已经在路上了） ─────────────────────────
+// ───────────────────── 备课会话（识题后马上开始，学生确认时多半已经在路上了） ─────────────────────
 
-class PlanSession {
+export class PlanSession {
   events: PlanStreamEvent[] = [];
   private listeners = new Set<(e: PlanStreamEvent) => void>();
   private ctrl = new AbortController();
@@ -72,14 +84,15 @@ class PlanSession {
     this.listeners.forEach((f) => f(e));
   }
 
-  attach(fn: (e: PlanStreamEvent) => void) {
+  attach = (fn: (e: PlanStreamEvent) => void) => {
     this.events.forEach(fn);
     this.listeners.add(fn);
     return () => {
       this.listeners.delete(fn);
     };
-  }
+  };
 
+  /** 题目的字和科目没变就接着用这次备课（改作答不影响备课） */
   same(p: Recognized) {
     return p.text === this.problem.text && p.subject === this.problem.subject;
   }
@@ -90,55 +103,61 @@ class PlanSession {
   }
 }
 
-const isPhone = () => window.matchMedia("(max-width: 600px)").matches;
-
-const SUBJECTS: Recognized["subject"][] = ["数学", "物理", "化学"];
-
-const fmtDate = (t: number) => {
-  const d = new Date(t);
-  const today = new Date();
-  const same = d.toDateString() === today.toDateString();
-  return same
-    ? `今天 ${String(d.getHours()).padStart(2, "0")}:${String(
-        d.getMinutes(),
-      ).padStart(2, "0")}`
-    : `${d.getMonth() + 1}月${d.getDate()}日`;
-};
-
-/** 图程序 → SVG 预览（识题确认页） */
-const figureSvg = (program: string, labels?: string[]) => {
-  try {
-    const fig = buildFigure(program, { labels });
-    const svg = toSVG(fig, 0);
-    return svg.replace(
-      "<svg ",
-      `<svg class="tc-figsvg" viewBox="0 0 ${fig.w} ${fig.h}" `,
-    );
-  } catch {
-    return null;
-  }
-};
-
-// ───────────────────────── 页面 ─────────────────────────
+// ───────────────────── 页面 ─────────────────────
 
 type Page =
-  | { name: "home" }
-  | { name: "recognize"; photo: string }
-  | { name: "confirm"; photo: string; problem: Recognized; ms: number }
+  | { name: "welcome" }
+  | { name: Tab }
+  | { name: "capture" }
+  | { name: "crop"; photo: string }
+  | { name: "reading"; photo: string }
+  | { name: "pick"; photo: string; problem: Recognized }
+  | { name: "other"; photo: string; problem: Recognized }
+  | { name: "confirm"; photo: string; problem: Recognized }
+  | { name: "mode"; photo: string; problem: Recognized }
   | {
       name: "lesson";
       problem: Recognized;
       photo: string | null;
+      mode: "teach" | "qa";
+      checkWork: boolean;
       session?: PlanSession;
-      saved?: { doc: LessonDoc; glyphs: Glyphs };
-    };
+      saved?: { doc: LessonDoc; font: string | null };
+      start?: { from: number; review: boolean };
+      past?: PastAsk[];
+      /** 从提问记录「去板上看」「再问一次」进来 */
+      focus?: { step: number; again?: string };
+      autoSave?: boolean;
+    }
+  | { name: "summary"; id: string }
+  | { name: "similar"; id: string };
+
+const ID_RE = /^[a-z0-9]{12}$/;
 
 export default function TeacherApp() {
   const [invite] = useState(() => takeInvite());
-  const [page, setPage] = useState<Page>({ name: "home" });
+  const [prefs, setPrefsState] = useState<TPrefs>(
+    () => cachedPrefs() ?? DEFAULT_PREFS,
+  );
+  const [page, setPage] = useState<Page>(() =>
+    cachedPrefs()?.welcomed ? { name: "home" } : { name: "welcome" },
+  );
   const session = useRef<PlanSession | null>(null);
   const log = useMemo(() => new EventLog(), []);
   const [error, setError] = useState<string | null>(null);
+  const [lessons, setLessons] = useState<LessonSummary[] | null>(null);
+  const [asks, setAsks] = useState<AskRecord[] | null>(null);
+  const [full, setFull] = useState(isFull);
+  const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (invite && page.name === "set") {
+      api.quota().then(
+        (r) => setQuotaLeft(r.left),
+        () => {},
+      );
+    }
+  }, [invite, page.name]);
 
   useEffect(() => {
     document.title = "AI 讲题";
@@ -151,1291 +170,652 @@ export default function TeacherApp() {
     };
   }, [log]);
 
-  // 地址里带 ?id= 的打开那道题（刷新、回看）
+  // 设置在服务端，换设备也在；本机缓存一份，打开时不用等
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("id");
-    if (!invite || !id || !/^[a-z0-9]{12}$/.test(id)) {
+    if (!invite) {
       return;
     }
-    void openSaved(id);
+    api.prefs().then(
+      (r) => {
+        const p = readPrefs(r.prefs);
+        setPrefsState(p);
+        cachePrefs(p);
+        setPage((cur) =>
+          cur.name === "welcome" && p.welcomed
+            ? { name: "home" }
+            : cur.name === "home" && !p.welcomed
+            ? { name: "welcome" }
+            : cur,
+        );
+      },
+      () => {},
+    );
+  }, [invite]);
+
+  const savePrefs = useCallback((patch: Partial<TPrefs>) => {
+    setPrefsState((cur) => {
+      const p = { ...cur, ...patch };
+      cachePrefs(p);
+      void api.prefs(patch as Record<string, never>).catch(() => {});
+      return p;
+    });
+  }, []);
+
+  const refresh = useCallback(() => {
+    api.list().then(
+      (r) => {
+        setLessons(r.lessons);
+        void loadFontPack(r.font);
+      },
+      () => setLessons((l) => l ?? []),
+    );
+    api.asks().then(
+      (r) => {
+        setAsks(r.asks);
+        void loadFontPack(r.font);
+      },
+      () => setAsks((a) => a ?? []),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (invite) {
+      refresh();
+    }
+  }, [invite, refresh]);
+
+  const go = useCallback((p: Page) => {
+    setError(null);
+    setPage(p);
+    const tabs = ["home", "mine", "asks", "report", "set"];
+    if (tabs.includes(p.name)) {
+      window.history.pushState(null, "", "/teacher");
+    }
+  }, []);
+
+  const nav = useCallback(
+    (t: Tab) => {
+      if (t === "home" || t === "mine") {
+        refresh();
+      }
+      go({ name: t });
+    },
+    [go, refresh],
+  );
+
+  const openSaved = useCallback(
+    async (
+      id: string,
+      focus?: { step: number; again?: string },
+      o: { replay?: boolean; autoSave?: boolean } = {},
+    ) => {
+      try {
+        const [r, list] = await Promise.all([
+          api.get(id),
+          api.asks().catch(() => ({ asks: [] as AskRecord[] })),
+        ]);
+        setAsks(list.asks);
+        const photo = await loadPhoto(id).catch(() => null);
+        const prog = getProgress(id);
+        // 讲完的（或别的设备上讲的、没有记录）打开是回看；没讲完的从讲到的那一步接着讲
+        const start = o.replay
+          ? undefined
+          : !prog || prog.finished || o.autoSave
+          ? { from: Infinity, review: true }
+          : prog.step >= 1
+          ? { from: prog.step, review: false }
+          : undefined;
+        if (start?.review && prog?.finished && !o.autoSave) {
+          saveProgress({ ...prog, reviews: (prog.reviews ?? 0) + 1 });
+        }
+        setPage({
+          name: "lesson",
+          problem: r.lesson.problem,
+          photo,
+          mode: prog?.mode ?? prefs.defMode,
+          checkWork: false,
+          saved: { doc: r.lesson, font: r.font ?? null },
+          start,
+          past: list.asks.filter((a) => a.lesson === id),
+          focus,
+          autoSave: o.autoSave,
+        });
+        window.history.replaceState(null, "", `/teacher?id=${id}`);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "打不开这道题");
+        setPage({ name: "home" });
+      }
+    },
+    [prefs.defMode],
+  );
+
+  // 地址里带 ?id=（v1 的链接、刷新）或 ?open= 的打开那道题
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("id") ?? q.get("open");
+    const tab = q.get("tab");
+    if (invite && id && ID_RE.test(id)) {
+      void openSaved(id);
+    } else if (invite && tab === "capture") {
+      go({ name: "capture" });
+    } else if (
+      invite &&
+      (tab === "mine" || tab === "asks" || tab === "report" || tab === "set")
+    ) {
+      // 侧栏、底栏的链接在新标签页打开（中键、长按）时直接到那一页
+      nav(tab);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invite]);
 
   useEffect(() => {
     const onPop = () => {
       if (!new URLSearchParams(window.location.search).get("id")) {
-        setPage({ name: "home" });
+        setPage((cur) => (cur.name === "lesson" ? { name: "home" } : cur));
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const go = useCallback((p: Page, push = true) => {
+  const takeFile = useCallback(async (f: Blob) => {
     setError(null);
-    if (p.name === "home") {
-      window.history.pushState(null, "", "/teacher");
-    } else if (push && p.name === "lesson" && p.saved) {
-      window.history.pushState(null, "", `/teacher?id=${p.saved.doc.id}`);
-    }
-    setPage(p);
-  }, []);
-
-  const startPhoto = useCallback(async (file: Blob) => {
-    setError(null);
-    let photo: string;
     try {
-      photo = await downscale(file);
+      setPage({ name: "crop", photo: await downscale(f) });
     } catch (e) {
       setError(e instanceof Error ? e.message : "图片打不开");
-      return;
     }
-    setPage({ name: "recognize", photo });
   }, []);
 
-  const openSaved = useCallback(
-    async (id: string) => {
-      try {
-        const r = await api.get(id);
-        const photo = await loadPhoto(id);
-        go(
-          {
-            name: "lesson",
-            problem: r.lesson.problem,
-            photo,
-            saved: { doc: r.lesson, glyphs: r.glyphs },
-          },
-          false,
-        );
-        window.history.replaceState(null, "", `/teacher?id=${id}`);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "打不开这道题");
-      }
-    },
-    [go],
-  );
+  const dropSession = () => {
+    session.current?.abort();
+    session.current = null;
+  };
 
   if (!invite) {
     return (
-      <div className="tc tc-center">
-        <div className="tc-card tc-narrow">
-          <h2>AI 讲题</h2>
-          <p>
+      <div
+        className="tv2p pg-21"
+        style={{ display: "grid", placeItems: "center", minHeight: "100%" }}
+      >
+        <section className="panel" style={{ maxWidth: 420, margin: 20 }}>
+          <div className="big" style={{ marginBottom: 8 }}>
+            AI 讲题
+          </div>
+          <p className="muted">
             需要老师给你的邀请链接才能用。请向老师要一个链接，用它打开这个页面。
           </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (page.name === "recognize") {
-    return (
-      <Recognizing
-        photo={page.photo}
-        onDone={(problem, ms) => {
-          session.current?.abort();
-          session.current = new PlanSession(problem);
-          setPage({ name: "confirm", photo: page.photo, problem, ms });
-        }}
-        onCancel={() => go({ name: "home" })}
-      />
-    );
-  }
-  if (page.name === "confirm") {
-    return (
-      <Confirm
-        photo={page.photo}
-        problem={page.problem}
-        session={session.current}
-        onRetake={() => {
-          session.current?.abort();
-          session.current = null;
-          go({ name: "home" });
-        }}
-        onReRecognize={() => {
-          session.current?.abort();
-          session.current = null;
-          setPage({ name: "recognize", photo: page.photo });
-        }}
-        onStart={(problem) => {
-          let s = session.current;
-          if (!s || !s.same(problem)) {
-            s?.abort();
-            s = new PlanSession(problem);
-          }
-          session.current = null;
-          setPage({ name: "lesson", problem, photo: page.photo, session: s });
-        }}
-      />
-    );
-  }
-  if (page.name === "lesson") {
-    return (
-      <Lesson
-        key={page.saved?.doc.id ?? "live"}
-        problem={page.problem}
-        photo={page.photo}
-        session={page.session}
-        saved={page.saved}
-        log={log}
-        onHome={() => {
-          page.session?.abort();
-          go({ name: "home" });
-        }}
-      />
-    );
-  }
-  return <Home error={error} onPhoto={startPhoto} onOpen={openSaved} />;
-}
-
-// ───────────────────────── 首页 ─────────────────────────
-
-/** 报告里程序算好的几个数字（夜间任务写的 facts.chips）；格式不对就不显示 */
-const reportChips = (r: Report): { label: string; value: string }[] => {
-  const chips = (r.facts as { chips?: unknown }).chips;
-  return Array.isArray(chips)
-    ? chips.filter(
-        (c): c is { label: string; value: string } =>
-          typeof c?.label === "string" && typeof c?.value === "string",
-      )
-    : [];
-};
-
-function Home(props: {
-  error: string | null;
-  onPhoto: (f: Blob) => void;
-  onOpen: (id: string) => void;
-}) {
-  const camera = useRef<HTMLInputElement>(null);
-  const album = useRef<HTMLInputElement>(null);
-  const [lessons, setLessons] = useState<LessonSummary[] | null>(null);
-  const [report, setReport] = useState<{
-    date: string;
-    report: Report | null;
-  } | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
-  const { onPhoto } = props;
-
-  useEffect(() => {
-    api.list().then(
-      (r) => setLessons(r.lessons),
-      (e) => setListError(e instanceof ApiError ? e.message : "列表没取到"),
-    );
-    api.report().then(setReport, () => {});
-  }, []);
-
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const f = imageFromPaste(e);
-      if (f) {
-        e.preventDefault();
-        onPhoto(f);
-      }
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [onPhoto]);
-
-  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (f) {
-      onPhoto(f);
-    }
-  };
-
-  return (
-    <div className="tc tc-home">
-      <header className="tc-top">
-        <div className="tc-logo">
-          <TeacherAvatar size={30} />
-          <span>AI 讲题</span>
-        </div>
-        <span className="tc-sub">初中数学 · 物理 · 化学</span>
-      </header>
-
-      <section className="tc-hero">
-        <h1>拍一道题，老师边讲边写给你看</h1>
-        <p>老师会读题、画图、一步一步讲；没听懂随时打断提问。</p>
-        <button
-          className="tc-snap"
-          onClick={() => camera.current?.click()}
-          aria-label="拍题"
-        >
-          <CameraIcon />
-          <span>拍题</span>
-        </button>
-        <div className="tc-hero-alt">
-          <button className="tc-link" onClick={() => album.current?.click()}>
-            从相册选
-          </button>
-          <span className="tc-dot">·</span>
-          <span className="tc-paste">电脑上可以直接粘贴截图（Ctrl/⌘ + V）</span>
-        </div>
-        <input
-          ref={camera}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          hidden
-          onChange={pick}
-        />
-        <input
-          ref={album}
-          type="file"
-          accept="image/*"
-          hidden
-          onChange={pick}
-        />
-        {props.error && <div className="tc-error">{props.error}</div>}
-      </section>
-
-      {report?.report && (
-        <section className="tc-card tc-report">
-          <div className="tc-card-head">
-            <h3>学习报告</h3>
-            <span className="tc-sub">{report.date}</span>
-          </div>
-          {reportChips(report.report).length > 0 && (
-            <div className="tc-report-chips">
-              {reportChips(report.report).map((c) => (
-                <span key={c.label}>
-                  <b>{c.value}</b>
-                  {c.label}
-                </span>
-              ))}
-            </div>
-          )}
-          <p className="tc-report-text">{report.report.text}</p>
-        </section>
-      )}
-
-      <section className="tc-card">
-        <div className="tc-card-head">
-          <h3>我的题</h3>
-          {lessons && <span className="tc-sub">{lessons.length} 道</span>}
-        </div>
-        {listError && <div className="tc-error">{listError}</div>}
-        {!lessons && !listError && <div className="tc-muted">正在加载…</div>}
-        {lessons && !lessons.length && (
-          <div className="tc-muted">还没有题。拍一道试试。</div>
-        )}
-        <ul className="tc-list">
-          {lessons?.map((l) => (
-            <li key={l.id}>
-              <button onClick={() => props.onOpen(l.id)}>
-                <span className={`tc-chip tc-chip-${l.subject}`}>
-                  {l.subject}
-                </span>
-                <span className="tc-list-title">
-                  {l.title.replace(/^\d+[.．、]\s*/, "")}
-                </span>
-                <span className="tc-list-date">{fmtDate(l.createdAt)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
-
-// ───────────────────────── 识题中 ─────────────────────────
-
-/**
- * 识题、看题的时候，空闲里先把公式排版工具（2.2 MB）加载好，开讲后不再卡这一下。
- * 只排一次、离开页面也不取消（12-15 界面测试：确认页停留短，空闲回调被取消，
- * 结果开讲时才加载，手机上卡了 59 ms）。
- */
-let mathJaxQueued = false;
-const preloadMathJax = () => {
-  if (mathJaxQueued) {
-    return;
-  }
-  mathJaxQueued = true;
-  const w = window as Window & {
-    requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
-  };
-  const idle = (cb: () => void) => {
-    if (w.requestIdleCallback) {
-      w.requestIdleCallback(cb, { timeout: 2000 });
-    } else {
-      window.setTimeout(cb, 800);
-    }
-  };
-  // 加载和热身分两次空闲做，各占一小段
-  idle(
-    () =>
-      void loadMathJax().then(
-        () => idle(warmMathJax),
-        () => {},
-      ),
-  );
-};
-
-function Recognizing(props: {
-  photo: string;
-  onDone: (p: Recognized, ms: number) => void;
-  onCancel: () => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const { photo, onDone } = props;
-
-  useEffect(preloadMathJax, []);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    const t0 = Date.now();
-    api.recognize(photo, ctrl.signal).then(
-      (r) => onDone(r.problem, Date.now() - t0),
-      (e: unknown) => {
-        if (!(e instanceof DOMException && e.name === "AbortError")) {
-          setError(e instanceof Error ? e.message : "出错了，再试一次");
-        }
-      },
-    );
-    const iv = window.setInterval(() => setTick((x) => x + 1), 1000);
-    return () => {
-      ctrl.abort();
-      window.clearInterval(iv);
-    };
-  }, [photo, onDone]);
-
-  return (
-    <div className="tc tc-center">
-      <div className="tc-card tc-narrow tc-recog">
-        <div className={`tc-scan ${error ? "" : "on"}`}>
-          <img src={photo} alt="题目照片" />
-        </div>
-        {error ? (
-          <>
-            <div className="tc-error">{error}</div>
-            <p className="tc-muted">
-              拍的时候让题目占满画面、光线亮一些、只拍一道题。
-            </p>
-            <div className="tc-row">
-              <button className="tc-btn" onClick={props.onCancel}>
-                重拍
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="tc-status-line">
-              <span className="tc-spinner" />
-              正在看题…{tick > 3 ? ` ${tick} 秒` : ""}
-            </div>
-            <button className="tc-link" onClick={props.onCancel}>
-              取消
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ───────────────────────── 识题确认 ─────────────────────────
-
-function Confirm(props: {
-  photo: string;
-  problem: Recognized;
-  session: PlanSession | null;
-  onRetake: () => void;
-  onReRecognize: () => void;
-  onStart: (p: Recognized) => void;
-}) {
-  const [text, setText] = useState(props.problem.text);
-  const [subject, setSubject] = useState(props.problem.subject);
-  const [fig, setFig] = useState<LessonFigure | null>(null);
-  const [planNote, setPlanNote] = useState("");
-
-  useEffect(preloadMathJax, []);
-
-  // 规则就能画的图（斜面、光具座、实验装置）马上出预览；其他的等备课发来
-  const rulePreview = useMemo(() => {
-    const plan = planFigure(props.problem);
-    return plan.how === "rule" ? figureSvg(plan.program) : null;
-  }, [props.problem]);
-
-  useEffect(
-    () =>
-      props.session?.attach((e) => {
-        if (e.type === "figure") {
-          setFig(e.figure);
-        } else if (e.type === "done") {
-          setFig(e.lesson.figure);
-        } else if (e.type === "status") {
-          setPlanNote(e.text);
-        }
-      }),
-    [props.session],
-  );
-
-  const planned =
-    fig && fig.program && fig.how !== "photo"
-      ? figureSvg(fig.program, fig.labels)
-      : null;
-  const preview = planned ?? rulePreview;
-  const howNote =
-    fig?.how === "photo"
-      ? "这张图比较复杂，讲的时候用你拍的原图。"
-      : !props.problem.figure
-      ? "这道题没有图。"
-      : preview
-      ? "重画的图（和右边的照片对一下）"
-      : "老师正在重画这张图…";
-
-  return (
-    <div className="tc tc-confirm">
-      <header className="tc-top">
-        <button className="tc-back" onClick={props.onRetake} aria-label="返回">
-          ‹
-        </button>
-        <span className="tc-title">题目对吗？</span>
-        <span />
-      </header>
-      <div className="tc-confirm-body">
-        <section className="tc-card">
-          <div className="tc-seg">
-            {SUBJECTS.map((s) => (
-              <button
-                key={s}
-                className={s === subject ? "on" : ""}
-                onClick={() => setSubject(s)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-          <textarea
-            className="tc-text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={Math.min(12, Math.max(4, text.split("\n").length + 2))}
-            aria-label="识别出的题目"
-          />
-          <p className="tc-muted">字认错了可以直接改。</p>
-        </section>
-        <section className="tc-card tc-compare">
-          <div>
-            <div className="tc-sub">{howNote}</div>
-            {preview ? (
-              <div
-                className="tc-figbox"
-                dangerouslySetInnerHTML={{ __html: preview }}
-              />
-            ) : props.problem.figure && fig?.how !== "photo" ? (
-              <div className="tc-figbox tc-muted">
-                <span className="tc-spinner" /> {planNote || "正在画图…"}
-              </div>
-            ) : null}
-          </div>
-          <div>
-            <div className="tc-sub">原照片</div>
-            <img className="tc-photo" src={props.photo} alt="原照片" />
-          </div>
         </section>
       </div>
-      <footer className="tc-actions">
-        <button className="tc-btn" onClick={props.onReRecognize}>
-          重新识别
-        </button>
-        <button className="tc-btn" onClick={props.onRetake}>
-          重拍
-        </button>
-        <button
-          className="tc-btn tc-primary"
-          disabled={text.trim().length < 4}
-          onClick={() =>
-            props.onStart({ ...props.problem, text: text.trim(), subject })
-          }
-        >
-          开始讲题
-        </button>
-      </footer>
-    </div>
-  );
-}
-
-// ───────────────────────── 讲题 ─────────────────────────
-
-const CHIPS = ["没听懂这一步", "为什么可以这样？", "这个数怎么来的？"];
-
-function Lesson(props: {
-  problem: Recognized;
-  photo: string | null;
-  session?: PlanSession;
-  saved?: { doc: LessonDoc; glyphs: Glyphs };
-  log: EventLog;
-  onHome: () => void;
-}) {
-  const [excalidraw, setExcalidraw] = useState<ExcalidrawImperativeAPI | null>(
-    null,
-  );
-  const [phone, setPhone] = useState(isPhone);
-  const [player, setPlayer] = useState<Player | null>(null);
-  const speaker = useMemo(() => new Speaker(), []);
-  const [started, setStarted] = useState(false);
-  const [showQa, setShowQa] = useState<string | null>(null);
-  const [showPhoto, setShowPhoto] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  const { session, saved, log, problem, photo } = props;
-
-  // 从「我的题」直接打开的题没经过识题和确认页：在等学生点「开始」的时候加载
-  useEffect(preloadMathJax, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 600px)");
-    const on = () => setPhone(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-
-  // 白板好了、学生点了开讲：建播放器（手机和桌面排版不同，转屏换排版时从头讲）
-  useEffect(() => {
-    if (!excalidraw || !started) {
-      return;
-    }
-    const board = new Board(excalidraw, phone ? "phone" : "desk");
-    board.clear();
-    const p = new Player({
-      board,
-      speaker,
-      log,
-      mode: phone ? "phone" : "desk",
-      problem,
-      photo,
-      replay: !!saved,
-    });
-    let detach: (() => void) | undefined;
-    if (saved) {
-      p.setLesson(saved.doc, saved.glyphs);
-    } else if (session) {
-      detach = session.attach((e) => {
-        if (e.type === "done" && photo) {
-          void savePhoto(e.lesson.id, photo);
-          window.history.replaceState(null, "", `/teacher?id=${e.lesson.id}`);
-        }
-        p.onPlanEvent(e);
-      });
-    }
-    setPlayer(p);
-    if (TESTING) {
-      (window as unknown as { __teacher: object }).__teacher = {
-        api: excalidraw,
-        board,
-        player: p,
-      };
-    }
-    void p.run();
-    const onResize = () => board.relayout();
-    window.addEventListener("resize", onResize);
-    const onVis = () => {
-      if (document.hidden) {
-        p.pause("hidden");
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      detach?.();
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("visibilitychange", onVis);
-      p.destroy();
-      board.destroy();
-      void log.flush();
-    };
-  }, [
-    excalidraw,
-    started,
-    phone,
-    speaker,
-    log,
-    problem,
-    photo,
-    saved,
-    session,
-  ]);
-
-  const noopSubscribe = useCallback(() => () => {}, []);
-  const st: PlayerState | null = useSyncExternalStore(
-    player?.subscribe ?? noopSubscribe,
-    player?.getState ?? (() => null),
-  );
-
-  // 空格键：打断 / 继续（输入框里不算）
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || !player || !st) {
-        return;
-      }
-      const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, button")) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      if (st.paused) {
-        player.resume();
-      } else {
-        player.pause("key");
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [player, st]);
-
-  // 手机上折起来的问答卡：点一下看全文
-  const down = useRef<{ x: number; y: number } | null>(null);
-  const onPointerDown = (e: React.PointerEvent) => {
-    down.current = { x: e.clientX, y: e.clientY };
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    const d = down.current;
-    down.current = null;
-    if (
-      !d ||
-      !excalidraw ||
-      !player ||
-      Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8
-    ) {
-      return;
-    }
-    const s = excalidraw.getAppState();
-    const p = viewportCoordsToSceneCoords(
-      { clientX: e.clientX, clientY: e.clientY },
-      s,
-    );
-    const id = player.chipAt(p.x, p.y);
-    if (id) {
-      setShowQa(id);
-    }
-  };
-
-  const savePng = async () => {
-    if (!excalidraw || !player) {
-      return;
-    }
-    setSaving(true);
-    try {
-      const blob = await exportScene({
-        type: "png",
-        data: {
-          elements: excalidraw.getSceneElements(),
-          files: excalidraw.getFiles(),
-          appState: { viewBackgroundColor: "#ffffff" } as never,
-        },
-        config: { padding: 28, scale: 2 },
-      });
-      const name = `讲题-${new Date().toISOString().slice(0, 10)}.png`;
-      const file = new File([blob], name, { type: "image/png" });
-      const nav = navigator as Navigator & {
-        canShare?: (d: object) => boolean;
-      };
-      if (phone && nav.canShare?.({ files: [file] })) {
-        await navigator
-          .share({ files: [file], title: "讲题板书" })
-          .catch(() => {});
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-      }
-      log.add({ kind: "save_png", lesson: st?.lessonId ?? undefined });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const start = () => {
-    speaker.unlock();
-    setStarted(true);
-  };
-
-  const qa = showQa ? st?.qas.find((q) => q.id === showQa) ?? null : null;
-
-  return (
-    <div className={`tc tc-lesson ${phone ? "is-phone" : "is-desk"}`}>
-      {phone ? (
-        <PhoneTop st={st} onHome={props.onHome} />
-      ) : (
-        <DeskPanel
-          st={st}
-          player={player}
-          onHome={props.onHome}
-          onSave={savePng}
-          saving={saving}
-          onPhoto={photo ? () => setShowPhoto(true) : null}
-          onOpenQa={setShowQa}
-        />
-      )}
-      <div
-        className="tc-board"
-        ref={wrap}
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-      >
-        <Excalidraw
-          onExcalidrawAPI={setExcalidraw}
-          viewModeEnabled
-          ui={false}
-          interaction={{ enabled: { navigation: true } }}
-          handleKeyboardGlobally={false}
-          autoFocus={false}
-          initialData={{ appState: { viewBackgroundColor: "#ffffff" } }}
-        />
-        {st && !st.follow && (
-          <button className="tc-follow" onClick={() => player?.backToTeacher()}>
-            回到老师这里
-          </button>
-        )}
-        {!started && (
-          <div className="tc-start">
-            <div className="tc-card tc-narrow">
-              <TeacherAvatar size={56} />
-              <h3>{saved ? "再讲一遍这道题" : "老师准备好了"}</h3>
-              <p className="tc-muted">
-                {speaker.hasVoice
-                  ? "打开声音听老师讲；"
-                  : "这台设备没有中文语音，老师会用字幕讲；"}
-                没听懂随时点「打断」提问。
-              </p>
-              <button className="tc-btn tc-primary tc-big" onClick={start}>
-                开始
-              </button>
-            </div>
-          </div>
-        )}
-        {phone && st?.tryIt && player && (
-          <TryCard st={st} player={player} floating />
-        )}
-      </div>
-      {phone && (
-        <PhoneBottom
-          st={st}
-          player={player}
-          onSave={savePng}
-          onOpenQa={setShowQa}
-        />
-      )}
-      {qa && <QaSheet qa={qa} onClose={() => setShowQa(null)} />}
-      {showPhoto && photo && (
-        <div className="tc-modal" onClick={() => setShowPhoto(false)}>
-          <img src={photo} alt="原题照片" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ───────────────────────── 讲题页的部件 ─────────────────────────
-
-function statusLine(st: PlayerState | null) {
-  if (!st) {
-    return "";
-  }
-  if (st.status === "error") {
-    return st.error ?? "出错了";
-  }
-  if (
-    (st.status === "planning" || st.status === "reading") &&
-    !st.lessonId &&
-    st.planText
-  ) {
-    return `${STATUS_TEXT[st.status]}（${st.planText}）`;
-  }
-  return STATUS_TEXT[st.status];
-}
-
-function Controls({
-  st,
-  player,
-  compact,
-}: {
-  st: PlayerState | null;
-  player: Player | null;
-  compact?: boolean;
-}) {
-  if (!st || !player) {
-    return null;
-  }
-  const busy = st.status !== "done" && st.status !== "error";
-  return (
-    <div className={`tc-controls ${compact ? "compact" : ""}`}>
-      {busy && st.status !== "trying" && (
-        <button
-          className={`tc-btn ${st.paused ? "tc-primary" : "tc-warn"}`}
-          onClick={() => (st.paused ? player.resume() : player.pause("button"))}
-        >
-          {st.paused ? "▶ 继续" : "✋ 打断"}
-        </button>
-      )}
-      {busy && st.step >= 0 && (
-        <button className="tc-btn" onClick={() => player.replay()}>
-          ↻ 重听这一步
-        </button>
-      )}
-      <div className="tc-seg small" role="group" aria-label="语速">
-        {[0.8, 1, 1.25].map((r) => (
-          <button
-            key={r}
-            className={st.rate === r ? "on" : ""}
-            onClick={() => player.setRate(r)}
-          >
-            {r}×
-          </button>
-        ))}
-      </div>
-      <button className="tc-btn" onClick={() => player.setMuted(!st.muted)}>
-        {st.muted ? "🔇 静音中" : "🔊 声音"}
-      </button>
-    </div>
-  );
-}
-
-function AskBox({
-  st,
-  player,
-}: {
-  st: PlayerState | null;
-  player: Player | null;
-}) {
-  const [q, setQ] = useState("");
-  if (!st || !player) {
-    return null;
-  }
-  if (!st.canAsk) {
-    return (
-      <div className="tc-muted tc-askwait">
-        老师还在备课，开始讲步骤后就能提问。
-      </div>
     );
   }
-  const send = (text: string, chip: boolean) => {
-    if (!text.trim()) {
-      return;
-    }
-    void player.ask(text, chip);
-    setQ("");
-  };
-  const busy = st.status === "answering";
-  return (
-    <div className="tc-ask">
-      <div className="tc-chips">
-        {CHIPS.map((c) => (
-          <button key={c} disabled={busy} onClick={() => send(c, true)}>
-            {c}
-          </button>
-        ))}
-      </div>
-      <form
-        className="tc-askrow"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(q, false);
-        }}
-      >
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="打字问老师…"
-          maxLength={300}
-          onFocus={() => {
-            if (st.status === "speaking" || st.status === "reading") {
-              player.pause("ask_bar");
+
+  switch (page.name) {
+    case "welcome":
+      return (
+        <Welcome
+          onStart={(p) => {
+            savePrefs({ ...p, welcomed: true });
+            go({ name: "home" });
+          }}
+        />
+      );
+    case "capture":
+      return (
+        <Capture
+          onClose={() => go({ name: "home" })}
+          onPhoto={(photo) => setPage({ name: "crop", photo })}
+        />
+      );
+    case "crop":
+      return (
+        <Crop
+          photo={page.photo}
+          onBack={() => go({ name: "capture" })}
+          onDone={(photo) => setPage({ name: "reading", photo })}
+        />
+      );
+    case "reading":
+      return (
+        <Recognizing
+          photo={page.photo}
+          onCancel={() => go({ name: "capture" })}
+          onFull={() => {
+            markFull();
+            setFull(true);
+            go({ name: "home" });
+          }}
+          onDone={(problem) => {
+            if (problem.other) {
+              setPage({ name: "other", photo: page.photo, problem });
+            } else if ((problem.problems?.length ?? 0) > 1) {
+              setPage({ name: "pick", photo: page.photo, problem });
+            } else {
+              dropSession();
+              session.current = new PlanSession(problem);
+              setPage({ name: "confirm", photo: page.photo, problem });
             }
           }}
         />
-        <button className="tc-btn tc-primary" disabled={busy || !q.trim()}>
-          问
-        </button>
-      </form>
-    </div>
-  );
-}
-
-function TryCard({
-  st,
-  player,
-  floating,
-}: {
-  st: PlayerState;
-  player: Player;
-  floating?: boolean;
-}) {
-  const t = st.tryIt!;
-  const [v, setV] = useState("");
-  const done = t.ok || !!t.revealed;
-  return (
-    <div
-      className={`tc-try ${floating ? "floating" : ""} ${
-        t.wrong && !done ? "wrong" : ""
-      } ${t.ok ? "ok" : ""}`}
-    >
-      <div className="tc-try-head">你来试</div>
-      <div className="tc-try-q">
-        {plainText(`${t.question}${t.math ? ` ${t.math}` : ""}`)}
-      </div>
-      {t.kind === "choice" && t.options ? (
-        <div className="tc-options">
-          {t.options.map((o) => (
-            <button
-              key={o}
-              disabled={done}
-              className={
-                t.wrong === o
-                  ? "bad"
-                  : t.ok && t.revealed !== o && v === o
-                  ? "good"
-                  : ""
-              }
-              onClick={() => {
-                setV(o);
-                void player.answerTry(o);
-              }}
-            >
-              {o}
-            </button>
-          ))}
-        </div>
-      ) : t.kind === "reveal" ? null : (
-        <form
-          className="tc-askrow"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void player.answerTry(v);
+      );
+    case "pick":
+      return (
+        <PickProblem
+          photo={page.photo}
+          problem={page.problem}
+          onBack={() => go({ name: "capture" })}
+          onPick={async (box) => {
+            const photo = box
+              ? await cropPhoto(page.photo, {
+                  x: box[0] / 1000,
+                  y: box[1] / 1000,
+                  w: (box[2] - box[0]) / 1000,
+                  h: (box[3] - box[1]) / 1000,
+                })
+              : page.photo;
+            setPage({ name: "reading", photo });
           }}
-        >
-          <input
-            value={v}
-            onChange={(e) => setV(e.target.value)}
-            placeholder="写你的答案"
-            disabled={done}
-            inputMode="text"
-          />
-          <button className="tc-btn tc-primary" disabled={done || !v.trim()}>
-            提交
-          </button>
-        </form>
-      )}
-      {t.ok && <div className="tc-good">对了！</div>}
-      {t.wrong && !done && (
-        <div className="tc-bad">不对哦{t.tries >= 2 ? "" : "，再想一想"}</div>
-      )}
-      {t.hint && !done && <div className="tc-hint">提示：{t.hint}</div>}
-      {t.revealed && <div className="tc-good">答案：{t.revealed}</div>}
-      {!done && (
-        <button className="tc-link" onClick={() => player.revealTry()}>
-          {t.kind === "reveal" ? "想好了，看答案" : "看答案"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-function QaList({
-  st,
-  onOpen,
-}: {
-  st: PlayerState;
-  onOpen: (id: string) => void;
-}) {
-  if (!st.qas.length) {
-    return null;
-  }
-  return (
-    <div className="tc-qalist">
-      <div className="tc-sub">问答（{st.qas.length}）</div>
-      {st.qas.map((q) => (
-        <button key={q.id} onClick={() => onOpen(q.id)}>
-          <span className="tc-q">问：{q.q}</span>
-          <span className="tc-a">
-            {q.pending
-              ? "老师在想…"
-              : q.error ?? plainText(q.card[0] ?? q.say[0] ?? "")}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function QaSheet({ qa, onClose }: { qa: QA; onClose: () => void }) {
-  return (
-    <div className="tc-modal" onClick={onClose}>
-      <div className="tc-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="tc-card-head">
-          <h3>问答</h3>
-          <button className="tc-link" onClick={onClose}>
-            关闭
-          </button>
-        </div>
-        <p className="tc-q">问：{qa.q}</p>
-        {qa.pending && <p className="tc-muted">老师在想…</p>}
-        {qa.error && <p className="tc-error">{qa.error}</p>}
-        {qa.say.map((s, i) => (
-          <p key={`s${i}`}>{plainText(s)}</p>
-        ))}
-        {qa.card.length > 0 && (
-          <div className="tc-qacard">
-            {qa.card.map((s, i) => (
-              <p key={`c${i}`}>{plainText(s)}</p>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function DeskPanel(props: {
-  st: PlayerState | null;
-  player: Player | null;
-  onHome: () => void;
-  onSave: () => void;
-  saving: boolean;
-  onPhoto: (() => void) | null;
-  onOpenQa: (id: string) => void;
-}) {
-  const { st, player } = props;
-  return (
-    <aside className="tc-panel">
-      <div className="tc-panel-top">
-        <button
-          className="tc-back"
-          onClick={props.onHome}
-          aria-label="返回首页"
-        >
-          ‹
-        </button>
-        <TeacherAvatar
-          size={44}
-          talking={st?.status === "speaking" || st?.status === "reading"}
         />
-        <div>
-          <div className="tc-name">AI 老师</div>
-          <div className={`tc-status s-${st?.status ?? "idle"}`}>
-            {statusLine(st)}
-          </div>
-        </div>
-      </div>
-      <div className="tc-subtitle" aria-live="polite">
-        {st?.subtitle || " "}
-      </div>
-      {st?.confidence === "unsure" && (
-        <div className="tc-unsure">
-          这道题老师没有完全把握，讲完请对一下答案。
-        </div>
-      )}
-      {st && st.steps.length > 0 && (
-        <ol className="tc-steps">
-          {st.steps.map((s, i) => (
-            <li
-              key={i}
-              className={i === st.step ? "on" : i < st.step ? "past" : ""}
-            >
-              {plainText(s)}
-            </li>
-          ))}
-        </ol>
-      )}
-      {st?.tryIt && player && <TryCard st={st} player={player} />}
-      <Controls st={st} player={player} />
-      <AskBox st={st} player={player} />
-      {st && <QaList st={st} onOpen={props.onOpenQa} />}
-      <div className="tc-panel-foot">
-        {props.onPhoto && (
-          <button className="tc-link" onClick={props.onPhoto}>
-            看原题照片
-          </button>
-        )}
-        <button
-          className="tc-link"
-          onClick={props.onSave}
-          disabled={props.saving || !st}
-        >
-          {props.saving ? "正在存…" : "板书存成图片"}
-        </button>
-      </div>
-    </aside>
-  );
-}
-
-function PhoneTop({
-  st,
-  onHome,
-}: {
-  st: PlayerState | null;
-  onHome: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  // 打断和继续都只在底栏（拇指够得着的地方）：12-15 界面测试时顶部还有一个 ✋，两个打断按钮重复
-  return (
-    <header className={`tc-phone-top ${open ? "open" : ""}`}>
-      <button className="tc-back" onClick={onHome} aria-label="返回首页">
-        ‹
-      </button>
-      <TeacherAvatar
-        size={32}
-        talking={st?.status === "speaking" || st?.status === "reading"}
-      />
-      <button
-        className="tc-phone-sub"
-        onClick={() => setOpen(!open)}
-        aria-label="字幕，点一下展开"
-      >
-        <span className={`tc-status s-${st?.status ?? "idle"}`}>
-          {statusLine(st)}
-        </span>
-        <span className="tc-subtitle">{st?.subtitle || " "}</span>
-      </button>
-    </header>
-  );
-}
-
-function PhoneBottom(props: {
-  st: PlayerState | null;
-  player: Player | null;
-  onSave: () => void;
-  onOpenQa: (id: string) => void;
-}) {
-  const { st, player } = props;
-  const [more, setMore] = useState(false);
-  if (!st || !player) {
-    return null;
+      );
+    case "other":
+      return (
+        <NotSubject
+          problem={page.problem}
+          onRetake={() => go({ name: "capture" })}
+          onMath={() => {
+            const problem: Recognized = {
+              ...page.problem,
+              subject: "数学",
+              other: undefined,
+            };
+            dropSession();
+            session.current = new PlanSession(problem);
+            setPage({ name: "confirm", photo: page.photo, problem });
+          }}
+        />
+      );
+    case "confirm":
+      return (
+        <ConfirmPage
+          photo={page.photo}
+          problem={page.problem}
+          session={session.current}
+          onBack={() => {
+            dropSession();
+            go({ name: "capture" });
+          }}
+          onRetake={() => {
+            dropSession();
+            go({ name: "capture" });
+          }}
+          onChange={(problem) => {
+            // 改了题目的字：取消这次备课，按新题重来
+            if (session.current && !session.current.same(problem)) {
+              dropSession();
+              session.current = new PlanSession(problem);
+            }
+            setPage({ ...page, problem });
+          }}
+          onNext={() =>
+            setPage({ name: "mode", photo: page.photo, problem: page.problem })
+          }
+        />
+      );
+    case "mode":
+      return (
+        <ModePick
+          hasWork={(page.problem.work?.length ?? 0) > 0}
+          defMode={prefs.defMode}
+          onBack={() =>
+            setPage({
+              name: "confirm",
+              photo: page.photo,
+              problem: page.problem,
+            })
+          }
+          onStart={(o) => {
+            if (o.remember) {
+              savePrefs({ defMode: o.mode });
+            }
+            let s = session.current;
+            if (!s || !s.same(page.problem)) {
+              s?.abort();
+              s = new PlanSession(page.problem);
+            }
+            session.current = null;
+            const photo = page.photo;
+            // 备课可能已经结束：attach 会先同步重放已到的事件，所以不能在回调里直接用 off
+            let saved = false;
+            const off = s.attach((e) => {
+              if (e.type === "done" && !saved) {
+                saved = true;
+                void savePhoto(e.lesson.id, photo).catch(() => {});
+                window.history.replaceState(
+                  null,
+                  "",
+                  `/teacher?id=${e.lesson.id}`,
+                );
+                queueMicrotask(() => off());
+              }
+              if (
+                e.type === "error" &&
+                /今天|明天|讲满/.test(e.message) &&
+                /30|太多|满/.test(e.message)
+              ) {
+                markFull();
+                setFull(true);
+              }
+            });
+            setPage({
+              name: "lesson",
+              problem: page.problem,
+              photo,
+              mode: o.mode,
+              checkWork: o.checkWork,
+              session: s,
+            });
+          }}
+        />
+      );
+    case "lesson":
+      return (
+        <Lesson
+          key={page.saved?.doc.id ?? "live"}
+          problem={page.problem}
+          photo={page.photo}
+          log={log}
+          mode={page.mode}
+          stopAsk={prefs.stopAsk}
+          checkWork={page.checkWork}
+          rate={prefs.rate}
+          muted={!prefs.voice}
+          hidden={prefs.hidden}
+          deskMode={prefs.deskMode}
+          attach={page.session?.attach}
+          saved={page.saved}
+          start={page.start}
+          past={page.past}
+          focus={page.focus}
+          autoSave={page.autoSave}
+          onReplay={
+            page.saved
+              ? () =>
+                  void openSaved(page.saved!.doc.id, undefined, {
+                    replay: true,
+                  })
+              : undefined
+          }
+          onBack={() => {
+            page.session?.abort();
+            refresh();
+            go({ name: "home" });
+          }}
+          onReport={(id) => go({ name: "summary", id })}
+          onSimilar={(id) => go({ name: "similar", id })}
+        />
+      );
+    case "summary":
+      return (
+        <Summary
+          id={page.id}
+          prefs={prefs}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onOpen={(id) => void openSaved(id)}
+          onSimilar={(id) => go({ name: "similar", id })}
+          onSave={(id) => void openSaved(id, undefined, { autoSave: true })}
+        />
+      );
+    case "similar":
+      return (
+        <Similar
+          id={page.id}
+          onBack={() => go({ name: "summary", id: page.id })}
+          onLesson={(problem) => {
+            dropSession();
+            const s = new PlanSession(problem);
+            setPage({
+              name: "lesson",
+              problem,
+              photo: null,
+              mode: "qa",
+              checkWork: false,
+              session: s,
+            });
+          }}
+        />
+      );
+    case "mine":
+      return (
+        <Mine
+          prefs={prefs}
+          lessons={lessons}
+          asks={asks}
+          progress={allProgress()}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onOpen={(id) => void openSaved(id)}
+          onReport={(id) => go({ name: "summary", id })}
+          onSave={(id) => void openSaved(id, undefined, { autoSave: true })}
+          onDelete={(id) => {
+            setLessons((l) => (l ?? []).filter((x) => x.id !== id));
+            void api.del(id).catch(() => refresh());
+          }}
+        />
+      );
+    case "asks":
+      return (
+        <AskList
+          prefs={prefs}
+          lessons={lessons}
+          asks={asks}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onOpen={(id, step, again) => void openSaved(id, { step, again })}
+          onMark={(id, understood) => {
+            setAsks((list) =>
+              (list ?? []).map((a) => (a.id === id ? { ...a, understood } : a)),
+            );
+            void api.asks({ mark: { id, understood } }).catch(() => {});
+          }}
+        />
+      );
+    case "report":
+      return (
+        <ReportPage
+          prefs={prefs}
+          lessons={lessons}
+          asks={asks}
+          progress={allProgress()}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onOpen={(id) => void openSaved(id)}
+        />
+      );
+    case "set":
+      return (
+        <Settings
+          prefs={prefs}
+          quotaLeft={quotaLeft}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onChange={savePrefs}
+          lessons={lessons}
+          onWipe={async () => {
+            await api.wipe();
+            wipeLocal();
+            setPrefsState(DEFAULT_PREFS);
+            setLessons([]);
+            setAsks([]);
+            go({ name: "welcome" });
+          }}
+        />
+      );
+    default:
+      return (
+        <Home
+          prefs={prefs}
+          lessons={lessons}
+          asks={asks}
+          progress={allProgress()}
+          full={full}
+          error={error}
+          nav={nav}
+          onShoot={() => go({ name: "capture" })}
+          onFile={takeFile}
+          onOpen={(id) => void openSaved(id)}
+        />
+      );
   }
-  const asking = st.paused || st.status === "answering" || st.status === "done";
+}
+
+// ───────────────────── 05 正在看题（识题请求在这里发） ─────────────────────
+
+function Recognizing(props: {
+  photo: string;
+  onDone: (p: Recognized) => void;
+  onCancel: () => void;
+  onFull: () => void;
+}) {
+  const [rows, setRows] = useState<{
+    text: CheckState;
+    figure: CheckState;
+    work: CheckState;
+  }>({ text: "ing", figure: "wait", work: "wait" });
+  const [detail, setDetail] = useState<{
+    text?: string;
+    figure?: string;
+    work?: string;
+  }>({});
+  const [sec, setSec] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const { photo, onDone, onFull } = props;
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timers: number[] = [];
+    const later = (ms: number, f: () => void) =>
+      timers.push(window.setTimeout(f, ms));
+    // 等的时候后两项也转起来，告诉她在看图、在找作答
+    later(2500, () =>
+      setRows((r) => (r.figure === "wait" ? { ...r, figure: "ing" } : r)),
+    );
+    later(5000, () =>
+      setRows((r) => (r.work === "wait" ? { ...r, work: "ing" } : r)),
+    );
+    api.recognize(photo, ctrl.signal).then(
+      (r) => {
+        const p = r.problem;
+        const kind = p.figure?.kind;
+        // 确认页用手写字显示题目、作答
+        void loadFontPack(r.font);
+        void loadFallback((p.work ?? []).map((w) => w.text).join("") || "的");
+        // 三项按顺序打钩，打完自动进下一页
+        setRows((x) => ({ ...x, text: "ok" }));
+        setDetail((d) => ({
+          ...d,
+          text: p.other
+            ? `这道好像是${p.other}`
+            : (p.problems?.length ?? 0) > 1
+            ? `认出 ${p.problems!.length} 道题`
+            : `认出 1 道题：${p.grade ?? ""}${p.subject}`,
+        }));
+        later(350, () => {
+          setRows((x) => ({ ...x, figure: "ok" }));
+          setDetail((d) => ({
+            ...d,
+            figure: p.figure
+              ? `${kind || "有图"}：正在按题目重画`
+              : "这道题没有图",
+          }));
+        });
+        later(700, () => {
+          setRows((x) => ({ ...x, work: "ok" }));
+          setDetail((d) => ({
+            ...d,
+            work: p.work?.length
+              ? `认出你写的 ${p.work.length} 行`
+              : "没看到手写的作答",
+          }));
+        });
+        later(1300, () => onDone(p));
+      },
+      (e: unknown) => {
+        if (e instanceof DOMException && e.name === "AbortError") {
+          return;
+        }
+        if (e instanceof ApiError && e.code === "quota") {
+          onFull();
+          return;
+        }
+        setError(e instanceof Error ? e.message : "出错了，再试一次");
+      },
+    );
+    const iv = window.setInterval(() => setSec((x) => x + 1), 1000);
+    return () => {
+      ctrl.abort();
+      timers.forEach((t) => window.clearTimeout(t));
+      window.clearInterval(iv);
+    };
+  }, [photo, onDone, onFull]);
+
   return (
-    <footer className="tc-phone-bottom">
-      {asking ? (
-        <>
-          {st.paused && (
-            <div className="tc-row">
-              <span className="tc-paused-note">已暂停，可以问老师</span>
-              <button
-                className="tc-btn tc-primary"
-                onClick={() => player.resume()}
-              >
-                ▶ 继续讲
-              </button>
-            </div>
-          )}
-          <AskBox st={st} player={player} />
-        </>
-      ) : (
-        <div className="tc-row">
-          {st.status !== "trying" && st.status !== "error" && (
-            <button
-              className="tc-btn tc-warn grow"
-              onClick={() => player.pause("button")}
-            >
-              ✋ 打断提问
-            </button>
-          )}
-          {st.step >= 0 && st.status !== "error" && (
-            <button className="tc-btn" onClick={() => player.replay()}>
-              ↻ 重听
-            </button>
-          )}
-          <button
-            className="tc-btn"
-            onClick={() => setMore(!more)}
-            aria-label="更多"
-          >
-            ⋯
-          </button>
-        </div>
-      )}
-      {(more || st.status === "done") && (
-        <div className="tc-more">
-          <Controls st={st} player={player} compact />
-          <div className="tc-row">
-            {st.qas.length > 0 && (
-              <button
-                className="tc-link"
-                onClick={() => props.onOpenQa(st.qas[st.qas.length - 1].id)}
-              >
-                看问答（{st.qas.length}）
-              </button>
-            )}
-            <button className="tc-link" onClick={props.onSave}>
-              板书存成图片
-            </button>
-          </div>
-        </div>
-      )}
-    </footer>
+    <Reading
+      photo={photo}
+      rows={rows}
+      detail={detail}
+      sec={sec}
+      error={error}
+      onCancel={props.onCancel}
+    />
   );
 }
 
-function TeacherAvatar({ size, talking }: { size: number; talking?: boolean }) {
-  return (
-    <svg
-      className={`tc-avatar ${talking ? "talking" : ""}`}
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
-      aria-hidden
-    >
-      <circle cx="32" cy="32" r="32" fill="#e7f5ff" />
-      <path d="M14 58c2-11 9-17 18-17s16 6 18 17" fill="#1c7ed6" />
-      <circle cx="32" cy="26" r="12" fill="#ffd8a8" />
-      <path
-        d="M20 24c0-9 6-13 12-13s12 4 12 13c-3-4-8-6-12-6s-9 2-12 6z"
-        fill="#343a40"
-      />
-      <rect
-        x="23"
-        y="24"
-        width="7"
-        height="5"
-        rx="2"
-        fill="none"
-        stroke="#343a40"
-        strokeWidth="1.5"
-      />
-      <rect
-        x="34"
-        y="24"
-        width="7"
-        height="5"
-        rx="2"
-        fill="none"
-        stroke="#343a40"
-        strokeWidth="1.5"
-      />
-      <path
-        className="mouth"
-        d="M28 33q4 3 8 0"
-        fill="none"
-        stroke="#c92a2a"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+// ───────────────────── 06 题目对吗（图从备课流里来） ─────────────────────
 
-function CameraIcon() {
+function ConfirmPage(props: {
+  photo: string;
+  problem: Recognized;
+  session: PlanSession | null;
+  onBack: () => void;
+  onRetake: () => void;
+  onChange: (p: Recognized) => void;
+  onNext: () => void;
+}) {
+  const [figure, setFigure] = useState<LessonFigure | null>(null);
+  const [planning, setPlanning] = useState(true);
+  const { session } = props;
+
+  useEffect(() => {
+    setFigure(null);
+    setPlanning(true);
+    if (!session) {
+      setPlanning(false);
+      return;
+    }
+    return session.attach((e) => {
+      if (e.type === "figure") {
+        setFigure(e.figure);
+        setPlanning(false);
+      } else if (e.type === "done") {
+        setFigure(e.lesson.figure);
+        setPlanning(false);
+      } else if (e.type === "error") {
+        setPlanning(false);
+      }
+    });
+  }, [session]);
+
   return (
-    <svg
-      width="34"
-      height="34"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
-      <circle cx="12" cy="13.5" r="4" />
-    </svg>
+    <Confirm
+      photo={props.photo}
+      problem={props.problem}
+      figure={figure}
+      planning={planning && !!props.problem.figure}
+      onBack={props.onBack}
+      onRetake={props.onRetake}
+      onChange={props.onChange}
+      onNext={props.onNext}
+    />
   );
 }

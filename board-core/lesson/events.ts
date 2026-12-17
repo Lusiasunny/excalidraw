@@ -34,6 +34,13 @@ export const EVENT_KINDS = {
   review: "review",
   /** 改语速、静音 */
   setting: "setting",
+  /** v2 答题报告「这次讲得清楚吗」（data.v；有一步没听懂时 step） */
+  feedback: "feedback",
+  /** v2 长按板书「这步可能讲错了」 */
+  doubt: "doubt",
+  /** v2 讲题中断网、连上 */
+  offline: "offline",
+  online: "online",
 } as const;
 
 export type EventKind = keyof typeof EVENT_KINDS;

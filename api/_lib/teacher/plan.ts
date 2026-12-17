@@ -105,7 +105,8 @@ const toRecognized = (v: Partial<Recognized>): Recognized => {
   const fig = v.figure && typeof v.figure === "object" ? v.figure : null;
   return {
     subject,
-    text: v.text!.trim(),
+    // 题号（「2.」「12、」）不要：板上、读题都不念题号；小问的「(1)」留着
+    text: v.text!.trim().replace(/^\d{1,2}\s*[.．、]\s*(?=\S)/, ""),
     figure: fig
       ? {
           kind: String(fig.kind ?? ""),

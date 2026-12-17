@@ -355,7 +355,9 @@ const parseOne = (lines: string[]): Script => {
     } else if (tag === "读问") {
       s.readAsk ||= parseAsk(val);
     } else if (tag.startsWith("第")) {
-      step = { title: PLACEHOLDER.test(val) ? "" : val, beats: [] };
+      // 模型照抄了格式说明：「第1步：小标题：求斜边AB」
+      const title = val.replace(/^(?:这一步的)?(?:小标题|标题)\s*[：:]\s*/, "");
+      step = { title: PLACEHOLDER.test(title) ? "" : title, beats: [] };
       s.steps.push(step);
       beat = null;
     } else if (tag === "词") {

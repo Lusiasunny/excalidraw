@@ -121,8 +121,38 @@ export const startFrames = (
     w.__slow = [];
     let last = performance.now();
     const loop = (t: number) => {
+      // 测试在截图（__framesPause）：这几帧不算，截完从下一帧重新量
+      if ((w as unknown as { __framesPause?: boolean }).__framesPause) {
+        last = t;
+        if (w.__framesOn) {
+          requestAnimationFrame(loop);
+        }
+        return;
+      }
       if (t - last > noteMs) {
-        const st = w.__teacher?.player.getState();
+        // v1 是 __teacher，v2 是 __teacher2（状态里没有 status，用字幕的头几个字）
+        const v2 = (
+          w as unknown as {
+            __teacher2?: {
+              player: {
+                getState: () => {
+                  step: number;
+                  subtitle?: string;
+                  finished?: boolean;
+                };
+              };
+            };
+          }
+        ).__teacher2?.player.getState();
+        const st =
+          w.__teacher?.player.getState() ??
+          (v2
+            ? {
+                status:
+                  (v2.finished ? "完" : "") + (v2.subtitle ?? "").slice(0, 8),
+                step: v2.step,
+              }
+            : undefined);
         w.__slow.push(
           `${Math.round(t - last)}ms@${st?.status ?? "?"}#${st?.step ?? "?"}`,
         );

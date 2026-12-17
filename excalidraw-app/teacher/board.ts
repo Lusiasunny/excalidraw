@@ -51,6 +51,8 @@ export const PURPLE = "#862e9c";
 
 export class Ctl {
   paused = false;
+  /** 快进（v2 接着听、回看）：所有帧循环直接跳到最后一帧 */
+  instant = false;
   reason: Error | null = null;
   private waiters: Array<{ res: () => void; rej: (e: Error) => void }> = [];
   private abortWaiters: Array<(e: Error) => void> = [];
@@ -116,6 +118,15 @@ export const runFor = (
   onFrame: (t: number) => void,
 ): Promise<void> =>
   new Promise((resolve, reject) => {
+    if (ctl.instant) {
+      if (ctl.reason) {
+        reject(ctl.reason);
+        return;
+      }
+      onFrame(1);
+      resolve();
+      return;
+    }
     ms /= TIME_SCALE;
     let elapsed = 0;
     let last = performance.now();

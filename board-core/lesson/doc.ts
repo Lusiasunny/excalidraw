@@ -85,6 +85,8 @@ export interface LessonSummary {
   subject: string;
   title: string;
   confidence: string;
+  /** 这道题用的方法（最后一张「关键」卡的标题，如「等面积法」）：学习报告按它归类 */
+  method?: string;
 }
 
 /** 打断提问的回答 */

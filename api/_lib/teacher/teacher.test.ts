@@ -13,6 +13,8 @@ import {
   parseAnswer,
 } from "../../../board-core/lesson/answer.js";
 import { numericValue } from "../../../board-core/lesson/verify.js";
+import { qaAsk } from "../../../board-core/lesson/qa.js";
+import { methodOf } from "../../../board-core/lesson/recap.js";
 import { buildFigure } from "../../../board-core/figure/index.js";
 import { handle, handleGet } from "../../lesson.js";
 
@@ -43,7 +45,8 @@ type Kind =
   | "choice"
   | "ask"
   | "judge"
-  | "hand";
+  | "hand"
+  | "similar";
 type Reply = string | { status: number };
 type Handler = (o: {
   model: string;
@@ -51,6 +54,24 @@ type Handler = (o: {
   first: string;
   n: number;
 }) => Reply;
+
+/** 同类题：AC = 5，BC = 12，CD = 60/13（验算能过） */
+const SIMILAR_OK = [
+  "题：如图，在 Rt△ABC 中，∠C = 90°，AC = 5，BC = 12，CD ⊥ AB 于点 D。求 CD 的长。",
+  "答：CD = 60/13",
+  "同：60/13｜4又8/13",
+  "法：等面积法",
+  "解：AB = √(25 + 144) = 13",
+  "解：S = ½ × 5 × 12 = 30",
+  "解：CD = 2 × 30 ÷ 13 = 60/13",
+  "评：对了！和刚才那道一样。",
+  "图：点 C 0 0",
+  "图：点 A 5 0",
+  "图：点 B 0 12",
+  "图：线段 A B",
+  "图：线段 B C",
+  "图：线段 A C",
+].join("\n");
 
 /** 假模型：按第一条消息认出是哪种调用 */
 const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
@@ -70,6 +91,7 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
       "步：2\n说：CD 是斜边上的高。\n说：用面积算两遍就能求出来。\n卡：½ × AC × BC = ½ × AB × CD\n标：荧光 CD",
     judge: () => "对",
     hand: () => "CD = 4.8",
+    similar: () => SIMILAR_OK,
   };
   const text = (c: unknown) =>
     typeof c === "string"
@@ -85,6 +107,8 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
       ? "hand"
       : first.startsWith("你在判断一个初中生")
       ? "judge"
+      : first.startsWith("你是初中数理化老师，给刚讲完一道题的学生出一道同类题")
+      ? "similar"
       : first.startsWith("你是初中老师，正在给")
       ? "ask"
       : first.includes("「你来试」的选择题")
@@ -232,7 +256,8 @@ describe("识题", () => {
       ...ctxFor(fetchImpl),
       hedgeMs: 30,
     });
-    expect(r.problem.text).toBe(R.M3.text.trim());
+    // 题号「3.」去掉（板上不写题号）
+    expect(r.problem.text).toBe(R.M3.text.trim().replace(/^3\.\s*/, ""));
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(n).toBe(2);
     expect(firstAborted).toBe(true);
@@ -960,6 +985,116 @@ describe("POST /api/lesson", () => {
     expect(
       (await (await s.call({ op: "prefs", invite: other })).json()).prefs,
     ).toEqual({ name: "小红" });
+  });
+
+  it("v2 同类题：出好验算过才给；验算不过重出一次；算进每天的题数；别人的题 404", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    const r = await s.call({ op: "similar", invite: me, lesson: doc.id });
+    expect(r.status).toBe(200);
+    const j = await r.json();
+    expect(j.problem.text).toContain("AC = 5");
+    expect(j.answer).toContain("60/13");
+    expect(j.alts).toContain("4又8/13");
+    expect(j.figure?.program).toContain("点 B 0 12");
+    expect(
+      (await s.call({ op: "similar", invite: other, lesson: doc.id })).status,
+    ).toBe(404);
+    // 第一道答案和解算出来的不一样：重出，第二道对了就用
+    let n = 0;
+    const s2 = setup("M2", {
+      similar: () =>
+        ++n === 1
+          ? SIMILAR_OK.replace("答：CD = 60/13", "答：CD = 5")
+          : SIMILAR_OK,
+    });
+    const doc2 = await planM2(s2);
+    const r2 = await s2.call({ op: "similar", invite: me, lesson: doc2.id });
+    expect(r2.status).toBe(200);
+    expect(n).toBe(2);
+    // 两次都不过：502
+    const s3 = setup("M2", {
+      similar: () => SIMILAR_OK.replace("答：CD = 60/13", "答：CD = 5"),
+    });
+    const doc3 = await planM2(s3);
+    const r3 = await s3.call({ op: "similar", invite: me, lesson: doc3.id });
+    expect(r3.status).toBe(502);
+    // 同类题算进每天的题数
+    const q = await (await s.call({ op: "quota", invite: me })).json();
+    expect(q.limit).toBe(30);
+    expect(q.left).toBe(28);
+  });
+
+  it("v2 删一道题：题和它的提问都删掉，别的题和别人的不动", async () => {
+    const s = setup("M2");
+    const a = await planM2(s);
+    const b = await planM2(s);
+    await s.call({
+      op: "asks",
+      invite: me,
+      add: {
+        kind: "teacher",
+        lesson: a.id,
+        step: 1,
+        q: "AB 等于多少？",
+        a: "10",
+        said: "10",
+        ok: true,
+        tries: 1,
+      },
+    });
+    await s.call({
+      op: "asks",
+      invite: me,
+      add: {
+        kind: "teacher",
+        lesson: b.id,
+        step: 1,
+        q: "AB 等于多少？",
+        a: "10",
+        said: "10",
+        ok: true,
+        tries: 1,
+      },
+    });
+    expect(
+      (await s.call({ op: "delete", invite: other, id: a.id })).status,
+    ).toBe(404);
+    expect((await s.call({ op: "delete", invite: me, id: a.id })).status).toBe(
+      200,
+    );
+    expect((await s.call({ op: "get", invite: me, id: a.id })).status).toBe(
+      404,
+    );
+    const list = (await (await s.call({ op: "list", invite: me })).json())
+      .lessons;
+    expect(list.map((l: { id: string }) => l.id)).toEqual([b.id]);
+    // 列表里带这道题的方法（学习报告按它归类）
+    expect(list[0].method).toBe(methodOf(b.script));
+    const asks = (await (await s.call({ op: "asks", invite: me })).json()).asks;
+    expect(asks.map((x: { lesson: string }) => x.lesson)).toEqual([b.id]);
+  });
+
+  it("v2 问答模式：这一步没有「问」时页面造的问，后端也认得、能判", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    const n = doc.script.steps.findIndex(
+      (st) => !st.beats.some((b) => b.ask) && qaAsk(st),
+    );
+    if (n < 0) {
+      return;
+    }
+    const made = qaAsk(doc.script.steps[n])!;
+    const r = await s.call({
+      op: "judge",
+      invite: me,
+      lesson: doc.id,
+      step: n + 1,
+      q: made.q,
+      input: made.a,
+    });
+    expect(r.status).toBe(200);
+    expect((await r.json()).ok).toBe(true);
   });
 
   it("v2 字体小包：签名对才切，永久缓存；改一个字 403；GET 别的 op 405", async () => {

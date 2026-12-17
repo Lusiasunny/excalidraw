@@ -350,7 +350,9 @@ export const lessonTexts = (
   work: string[] = [],
 ): string[] => [
   "读题",
+  "你的作答",
   problem,
+  handText(problem),
   ...work,
   ...Object.values(script.answers).map(String),
   ...(script.read ?? []).map((r) => r.text),

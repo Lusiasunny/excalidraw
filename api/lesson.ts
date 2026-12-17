@@ -13,6 +13,8 @@
  * | events | 记录事件（批量） | 邀请口令 |
  * | list / get | 我的题、某道题（附板书用到的汉字笔画） | 邀请口令 |
  * | report | 我的学习报告 | 邀请口令 |
+ * | similar | 同类题：同一个方法、换数，程序验算（算进每天的题数） | 邀请口令 |
+ * | delete / quota | 删掉一道题；今天还能讲几道 | 邀请口令 |
  * | export / save-report | 夜间任务读当天的事件和题、写回报告 | MCP 钥匙（只认 TEACHER_EXPORT_CLIENTS 里的客户端） |
  *
  * 邀请口令见 _lib/teacher/invite.ts：密钥没配（503）、口令不对（401）、被吊销（403）都不调模型。
@@ -25,6 +27,7 @@ import { z } from "zod";
 
 import { buildFigure } from "../board-core/figure/index.js";
 import { identifyStep, stepFromModel } from "../board-core/lesson/identify.js";
+import { handText } from "../board-core/lesson/hand.js";
 import { isGiveUp, judgeAnswer } from "../board-core/lesson/judge.js";
 import {
   handScript,
@@ -36,6 +39,10 @@ import {
   OFF_TOPIC_SAY,
   parseAnswer,
 } from "../board-core/lesson/answer.js";
+
+import { methodOf } from "../board-core/lesson/recap.js";
+
+import { qaAsk } from "../board-core/lesson/qa.js";
 
 import { clientForKey } from "./_lib/auth.js";
 import { boardText, glyphsFor } from "./_lib/teacher/glyphs.js";
@@ -57,6 +64,8 @@ import {
   teacherEndpoint,
 } from "./_lib/teacher/models.js";
 import { planLesson, recognize } from "./_lib/teacher/plan.js";
+import { makeSimilar } from "./_lib/teacher/similar.js";
+
 import {
   askPrompt,
   HANDWRITING_PROMPT,
@@ -141,6 +150,8 @@ const askRecordSchema = z.object({
   said: z.string().max(300).optional(),
   ok: z.boolean().nullable().optional(),
   tries: z.number().int().min(0).max(10).optional(),
+  ms: z.number().int().min(0).max(3_600_000).optional(),
+  hint: z.boolean().optional(),
 });
 
 /** 设置：字段由页面定，这里只限大小（最多 30 项，值是短字、数、开关或短列表） */
@@ -224,6 +235,17 @@ const bodySchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list"), invite }),
   z.object({ op: z.literal("get"), invite, id: z.string().regex(LESSON_ID) }),
   z.object({ op: z.literal("report"), invite, date: date.optional() }),
+  z.object({
+    op: z.literal("similar"),
+    invite,
+    lesson: z.string().regex(LESSON_ID),
+  }),
+  z.object({
+    op: z.literal("delete"),
+    invite,
+    id: z.string().regex(LESSON_ID),
+  }),
+  z.object({ op: z.literal("quota"), invite }),
   z.object({ op: z.literal("export"), date }),
   z.object({
     op: z.literal("save-report"),
@@ -319,7 +341,17 @@ const findAsk = (doc: LessonDoc, n: number, q: string): Ask | null => {
   const asks = (doc.script.steps[n - 1]?.beats ?? [])
     .map((b) => b.ask)
     .filter((a): a is Ask => !!a);
-  return asks.find((a) => a.q === q) ?? asks[0] ?? null;
+  const hit = asks.find((a) => a.q === q);
+  if (hit) {
+    return hit;
+  }
+  // 问答模式里这一步没有「问」时页面造的问（和页面同一个函数）
+  const st = doc.script.steps[n - 1];
+  const made = st ? qaAsk(st) : null;
+  if (made && made.q === q) {
+    return made;
+  }
+  return asks[0] ?? made ?? null;
 };
 
 /** 判答模型的回答：「对」「错」「错：丢 ½」「不确定」 */
@@ -547,7 +579,19 @@ const route = async (
         fetchImpl: deps.fetchImpl,
       });
       console.info(`[lesson] recognize ${r.model} ${r.ms}ms`);
-      return ok(r);
+      // 确认页就要用手写字显示题目：先给一个只含题目、作答的小包（备课完成后的小包是它的超集）
+      const rec = r.problem;
+      const font = fontUrl(
+        secret,
+        fontChars(
+          BASE_CHARS,
+          "读题你的作答",
+          rec.text,
+          handText(rec.text),
+          ...(rec.work ?? []).map((w) => w.text),
+        ),
+      );
+      return ok({ ...r, font });
     }
 
     case "plan": {
@@ -673,6 +717,8 @@ const route = async (
           step,
           q: body.question,
           a: (answer.card.length ? answer.card : answer.say).join("\n"),
+          via: body.finished ? "after" : body.circled ? "circle" : "interrupt",
+          circled: body.circled?.slice(0, 100) || undefined,
         };
         await store.addAsk(student, rec);
       }
@@ -807,7 +853,16 @@ const route = async (
       if (body.mark) {
         await store.markAsk(student, body.mark.id, body.mark.understood);
       }
-      return ok({ asks: await store.listAsks(student, 200) });
+      const asks = await store.listAsks(student, 200);
+      const chars = [
+        ...fontChars(
+          BASE_CHARS,
+          ...asks.slice(0, 60).flatMap((a) => [a.a, a.circled ?? ""]),
+        ),
+      ]
+        .slice(0, MAX_FONT_CHARS)
+        .join("");
+      return ok({ asks, font: fontUrl(secret, chars) });
     }
 
     case "prefs": {
@@ -839,8 +894,75 @@ const route = async (
       return ok({ saved: body.events.length });
     }
 
-    case "list":
-      return ok({ student, lessons: await store.listLessons(student, 50) });
+    case "list": {
+      const lessons = await store.listLessons(student, 50);
+      // 我的题、首页的题目用手写字：给一个只含这些题目的字的小包
+      const chars = [
+        ...fontChars(
+          BASE_CHARS,
+          ...lessons.map((l) => l.title + (l.method ?? "")),
+        ),
+      ]
+        .slice(0, MAX_FONT_CHARS)
+        .join("");
+      return ok({ student, lessons, font: fontUrl(secret, chars) });
+    }
+
+    case "similar": {
+      const doc = (await store.getLesson(body.lesson)) as LessonDoc | null;
+      if (!doc || doc.student !== student) {
+        return fail(404, "not_found", "找不到这道题");
+      }
+      const ep = needModel();
+      if (!ep) {
+        return fail(503, "model_not_configured", "模型服务没配好");
+      }
+      // 同类题算进每天的题数
+      if (!(await quota("plan"))) {
+        return fail(
+          429,
+          "quota",
+          `今天的 ${DAY_QUOTA.plan} 道题讲完了，明天再来`,
+        );
+      }
+      try {
+        const r = await makeSimilar(doc, {
+          ep,
+          deadline: Math.min(deadline, Date.now() + 90_000),
+          fetchImpl: deps.fetchImpl,
+        });
+        console.info(`[lesson] similar ${r.model} tries=${r.tries}`);
+        return ok({
+          problem: r.problem,
+          answer: r.answer,
+          alts: r.alts,
+          method: r.method,
+          say: r.say,
+          figure: r.figure,
+        });
+      } catch (e) {
+        if (e instanceof ModelError) {
+          throw e;
+        }
+        console.info(`[lesson] similar failed`);
+        return fail(502, "similar_failed", "同类题没出好，再试一次");
+      }
+    }
+
+    case "delete": {
+      const done = await store.deleteLesson(student, body.id);
+      return done
+        ? ok({ deleted: true })
+        : fail(404, "not_found", "找不到这道题");
+    }
+
+    case "quota": {
+      const used = await store.usedQuota(student, "plan");
+      return ok({
+        left: Math.max(0, DAY_QUOTA.plan - used),
+        limit: DAY_QUOTA.plan,
+      });
+    }
 
     case "get": {
       const doc = (await store.getLesson(body.id)) as LessonDoc | null;
@@ -925,8 +1047,9 @@ const planStream = (
           id: doc.id,
           createdAt: doc.createdAt,
           subject: problem.subject,
-          title: problem.text.replace(/\s+/g, " ").slice(0, 40),
+          title: problem.text.replace(/\s+/g, " ").slice(0, 80),
           confidence: plan.confidence,
+          method: methodOf(plan.script),
         };
         await deps.store.saveLesson(student, summary, doc);
         console.info(

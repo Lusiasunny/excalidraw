@@ -548,9 +548,47 @@ export const attachReadMarks = (script: Script, fig: BuiltFigure | null) => {
           : fixAct(m.act, on, anchors[on]);
       out.push({ ...m, act, on, from: "model" });
     }
-    r.marks = out.length
-      ? out.slice(0, 3)
-      : autoMarks(r.text, anchors).slice(0, 2);
+    r.marks = out.length ? out.slice(0, 3) : readAutoMarks(r.text, anchors);
   }
   return lost;
+};
+
+/**
+ * 读题时模型没写标注：按条件的字标（v2 文档 08 页：边上写数、角画直角、垂足画直角）。
+ * 「AC = 6」→ 长 AC 6；「∠C = 90°」→ 直角；「CD ⊥ AB」→ 垂足的直角。整个三角形不涂荧光（太重，盖住后面的标）。
+ */
+export const readAutoMarks = (
+  text: string,
+  anchors: Record<string, Anchor>,
+): Mark[] => {
+  const t = plain(text);
+  const out: Mark[] = [];
+  const lenRe =
+    /([A-Z][0-9'′]?)([A-Z][0-9'′]?)\s*[=＝]\s*(\d+(?:\.\d+)?\s*(?:cm|mm|m|km|厘米|米)?)/g;
+  for (let m = lenRe.exec(t); m; m = lenRe.exec(t)) {
+    const on = resolveName(m[1] + m[2], anchors);
+    if (on && anchors[on]?.kind === "segment") {
+      out.push({ act: "长", on, text: m[3].trim(), from: "auto" });
+    }
+  }
+  const right =
+    /∠\s*([A-Z][0-9'′]?(?:[A-Z][0-9'′]?[A-Z][0-9'′]?)?)\s*[=＝]\s*90\s*°/.exec(
+      t,
+    );
+  if (right) {
+    const name = right[1];
+    const on =
+      name.length === 1
+        ? angleAt(name, anchors)
+        : resolveName(`∠${name}`, anchors);
+    if (on) {
+      out.push({ act: "直角", on, from: "auto" });
+    }
+  }
+  if (out.length) {
+    return out.slice(0, 3);
+  }
+  return autoMarks(text, anchors)
+    .filter((m) => anchors[m.on]?.kind !== "path")
+    .slice(0, 2);
 };

@@ -7,6 +7,7 @@ import type {
   AskAnswer,
   Glyphs,
   LessonDoc,
+  LessonFigure,
   LessonSummary,
   PlanStreamEvent,
   Recognized,
@@ -101,22 +102,114 @@ export type Report = { text: string; facts: Record<string, unknown> } & Record<
   unknown
 >;
 
+export interface AskReply {
+  answer: AskAnswer;
+  /** 服务端最后认定的是哪一步（0 = 读题） */
+  step: number;
+  how: string;
+  /** 记进提问记录的 id（懂了 / 还没懂用） */
+  id: string | null;
+  /** 回答里有这道题小包里没有的字：再加载这个小包 */
+  fontMore: string | null;
+  model: string | null;
+  ms: number;
+}
+
+export interface JudgeReply {
+  /** null = 判不了（看不清、模型不在） */
+  ok: boolean | null;
+  how: string;
+  pitfall?: { name: string; wrong: string; rule: string } | null;
+  /** 写在板上的：认出来的字 */
+  text?: string;
+}
+
+export interface AskRecord {
+  id: string;
+  t: number;
+  kind: "you" | "teacher";
+  lesson: string;
+  step: number;
+  q: string;
+  a: string;
+  said?: string;
+  ok?: boolean | null;
+  tries?: number;
+  ms?: number;
+  hint?: boolean;
+  via?: "after" | "circle" | "interrupt";
+  circled?: string;
+  understood?: boolean;
+}
+
+export type Prefs = Record<string, string | number | boolean | string[]>;
+
 export const api = {
   recognize: (image: string, signal?: AbortSignal) =>
-    post<{ problem: Recognized; model: string; ms: number }>(
+    post<{ problem: Recognized; model: string; ms: number; font: string }>(
       { op: "recognize", image },
       signal,
     ),
   list: () =>
-    post<{ student: string; lessons: LessonSummary[] }>({ op: "list" }),
+    post<{ student: string; lessons: LessonSummary[]; font?: string }>({
+      op: "list",
+    }),
   get: (id: string) =>
-    post<{ lesson: LessonDoc; glyphs: Glyphs }>({ op: "get", id }),
-  ask: (lesson: string, step: number, question: string, signal?: AbortSignal) =>
-    post<{ answer: AskAnswer; model: string | null; ms: number }>(
-      { op: "ask", lesson, step, question },
-      signal,
-    ),
+    post<{ lesson: LessonDoc; font: string; glyphs?: Glyphs }>({
+      op: "get",
+      id,
+    }),
+  ask: (
+    o: {
+      lesson: string;
+      step: number;
+      question: string;
+      guess?: number;
+      guessHow?: "circle" | "mention" | "words";
+      circled?: string;
+      finished?: boolean;
+      again?: string;
+    },
+    signal?: AbortSignal,
+  ) => post<AskReply>({ op: "ask", ...o }, signal),
+  judge: (
+    o: {
+      lesson: string;
+      step: number;
+      q: string;
+      input?: string;
+      image?: string;
+    },
+    signal?: AbortSignal,
+  ) => post<JudgeReply>({ op: "judge", ...o }, signal),
+  asks: (
+    o: {
+      add?: Omit<
+        AskRecord,
+        "id" | "t" | "kind" | "understood" | "via" | "circled"
+      > & {
+        kind: "teacher";
+      };
+      mark?: { id: string; understood: boolean };
+    } = {},
+  ) => post<{ asks: AskRecord[]; font?: string }>({ op: "asks", ...o }),
+  prefs: (set?: Prefs) => post<{ prefs: Prefs }>({ op: "prefs", set }),
+  wipe: () => post<{ wiped: boolean }>({ op: "wipe", confirm: "删除全部" }),
   report: () => post<{ date: string; report: Report | null }>({ op: "report" }),
+  /** 同类题：同一个方法、换数，程序验算过 */
+  similar: (lesson: string) =>
+    post<{
+      problem: Recognized;
+      answer: string;
+      alts: string[];
+      method: string;
+      say: string;
+      figure: LessonFigure | null;
+    }>({ op: "similar", lesson }),
+  /** 删掉一道题（题、提问记录） */
+  del: (id: string) => post<{ deleted: boolean }>({ op: "delete", id }),
+  /** 今天还能讲几道 */
+  quota: () => post<{ left: number; limit: number }>({ op: "quota" }),
   events: (events: LessonEvent[]) =>
     post<{ saved: number }>({ op: "events", events }),
 };

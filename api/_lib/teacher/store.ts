@@ -60,6 +60,8 @@ export interface TeacherStore {
   isRevoked(student: string): Promise<boolean>;
   /** 当天第几次（超过 DAY_QUOTA[kind] 就拒绝） */
   bumpQuota(student: string, kind: QuotaKind): Promise<number>;
+  /** 当天用了几次（不加） */
+  usedQuota(student: string, kind: QuotaKind): Promise<number>;
   saveLesson(
     student: string,
     summary: LessonSummary,
@@ -80,6 +82,8 @@ export interface TeacherStore {
   setPrefs(student: string, prefs: Record<string, unknown>): Promise<void>;
   /** 删除这个学生的全部记录（题、事件、报告、提问、设置）；次数不删 */
   wipe(student: string): Promise<number>;
+  /** v2 删掉一道题：题、列表里那一项、这道题的提问记录 */
+  deleteLesson(student: string, id: string): Promise<boolean>;
 }
 
 /** 一条提问记录：你问（kind=you）或老师问你（kind=teacher） */
@@ -97,6 +101,12 @@ export interface AskRecord {
   said?: string;
   ok?: boolean | null;
   tries?: number;
+  /** 老师问你：从出题到答对（或看答案）用了多久，毫秒；看没看提示 */
+  ms?: number;
+  hint?: boolean;
+  /** 你问：怎么问的（讲后问 / 圈了这里 / 讲的时候打断问）和圈住的字 */
+  via?: "after" | "circle" | "interrupt";
+  circled?: string;
   /** 学生标的：懂了 / 还没懂（listAsks 时从 askmarks 合进来） */
   understood?: boolean;
 }
@@ -123,6 +133,10 @@ export const redisTeacherStore: TeacherStore = {
       await redis().expire(key, 2 * DAY);
     }
     return n;
+  },
+  async usedQuota(student, kind) {
+    const v = await redis().get(`teacher:quota:${kind}:${student}:${cnDate()}`);
+    return Number(v ?? 0) || 0;
   },
   async saveLesson(student, summary, doc) {
     const r = redis();
@@ -234,6 +248,28 @@ export const redisTeacherStore: TeacherStore = {
     }
     return n;
   },
+  async deleteLesson(student, id) {
+    const r = redis();
+    const key = `teacher:lessons:${student}`;
+    const raw = await r.lrange(key, 0, -1);
+    const hit = raw.find(
+      (x) => (parse(x) as { id?: string } | null)?.id === id,
+    );
+    if (hit === undefined) {
+      return false;
+    }
+    // Upstash 取出来的已经是对象：lrem 要原样的字符串
+    await r.lrem(key, 0, typeof hit === "string" ? hit : JSON.stringify(hit));
+    await r.del(`teacher:lesson:${id}`);
+    const akey = `teacher:asks:${student}`;
+    const asks = await r.lrange(akey, 0, -1);
+    for (const a of asks) {
+      if ((parse(a) as { lesson?: string } | null)?.lesson === id) {
+        await r.lrem(akey, 0, typeof a === "string" ? a : JSON.stringify(a));
+      }
+    }
+    return true;
+  },
 };
 
 /** 单测和本机调试用 */
@@ -252,6 +288,9 @@ export const memoryTeacherStore = (): TeacherStore & {
       const n = ((data.get(k) as number) ?? 0) + 1;
       data.set(k, n);
       return n;
+    },
+    async usedQuota(s, kind) {
+      return (data.get(`quota:${kind}:${s}:${cnDate()}`) as number) ?? 0;
     },
     async saveLesson(s, summary, doc) {
       data.set(`lesson:${summary.id}`, doc);
@@ -323,6 +362,22 @@ export const memoryTeacherStore = (): TeacherStore & {
         }
       }
       return n;
+    },
+    async deleteLesson(s, id) {
+      const ls = list(`lessons:${s}`) as LessonSummary[];
+      if (!ls.some((l) => l.id === id)) {
+        return false;
+      }
+      data.set(
+        `lessons:${s}`,
+        ls.filter((l) => l.id !== id),
+      );
+      data.delete(`lesson:${id}`);
+      data.set(
+        `asks:${s}`,
+        (list(`asks:${s}`) as AskRecord[]).filter((a) => a.lesson !== id),
+      );
+      return true;
     },
   };
 };

@@ -24,7 +24,7 @@ export interface WorkLine {
 }
 
 /** 等号左边的量名：「CD = 24 ÷ 10 = 2.4」→ CD；「S△ABC=24」→ S */
-const qtyOf = (line: string): string | null => {
+export const qtyOf = (line: string): string | null => {
   const left = line.split(/=|＝/)[0]?.replace(/\$/g, "").trim() ?? "";
   const m = /^(S|∠?[A-Z][A-Z0-9'′]*|[a-z])(?:△?[A-Z]*)?$/.exec(
     left.replace(/\s+/g, ""),
@@ -32,8 +32,21 @@ const qtyOf = (line: string): string | null => {
   return m ? m[1] : null;
 };
 
+/** 问句问的是哪个量：「CD 等于多少？」「那 AB 是多少」「…，CD = ?」→ CD */
+export const askedQty = (q: string): string | null => {
+  const last = q.split(/[，,。]/).pop() ?? "";
+  const m =
+    /(S△?[A-Z]*|∠?[A-Z][A-Z0-9'′]*|\b[a-z])\s*(?:等于|是|为|=|＝)\s*(?:多少|几|\?|？)/.exec(
+      last.replace(/\$/g, ""),
+    );
+  if (m) {
+    return m[1].startsWith("S") ? "S" : m[1];
+  }
+  return qtyOf(last);
+};
+
 /** 一行里最后算出的数 */
-const lastValue = (line: string): number | null => {
+export const lastValue = (line: string): number | null => {
   const parts = line.split(/=|＝/);
   for (let i = parts.length - 1; i >= 1; i--) {
     const v = valueOf(parts[i]);
@@ -66,6 +79,16 @@ const standard = (script: Script): Std[] => {
           value: lastValue(text),
           text,
         });
+        // 「6×8 = 10×CD → CD = 6×8÷10 = 4.8」「…，所以 CD = 4.8」：箭头、所以后面的每段单算
+        const segs = text.split(/→|⇒|=>|∴|所以|因此/).slice(1);
+        for (const seg of segs) {
+          const t = seg.replace(/^[\s，,:：]+/, "");
+          const q = qtyOf(t);
+          const v = lastValue(t);
+          if (q && v !== null) {
+            out.push({ step: si + 1, qty: q, value: v, text: t });
+          }
+        }
         // 一行里有几条等号链（逗号隔开）
         for (const ch of chainsIn(w)) {
           const v = ch.values.filter((x) => x !== null).pop() ?? null;
@@ -83,7 +106,7 @@ const standard = (script: Script): Std[] => {
         if (v !== null) {
           out.push({
             step: si + 1,
-            qty: qtyOf(b.ask.a) ?? qtyOf(b.ask.q.split(/[，,]/).pop() ?? ""),
+            qty: qtyOf(b.ask.a) ?? askedQty(b.ask.q),
             value: v,
             text: b.ask.a,
           });
@@ -94,7 +117,7 @@ const standard = (script: Script): Std[] => {
   return out;
 };
 
-const fmt = (v: number) => String(Math.round(v * 1e4) / 1e4);
+export const fmt = (v: number) => String(Math.round(v * 1e4) / 1e4);
 
 export const matchWork = (lines: string[], script: Script): WorkLine[] => {
   const std = standard(script);
