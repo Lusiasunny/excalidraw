@@ -53,6 +53,10 @@ const SPEED = Number(process.env.SPEED ?? 6);
  * 听音页要下 126 MB，只在 LIVE_VOICE（默认 M1）这几道题上试，省流量。
  */
 const LIVE = process.env.LIVE === "1";
+/** RECOGNIZE_FAIL=1：录好的识题回答换成读不出的字，只查第 05 页「没读出题目」那一下，查完就停 */
+const RECOGNIZE_FAIL = process.env.RECOGNIZE_FAIL === "1";
+/** 提前停下（不算中断） */
+class Stop extends Error {}
 const LIVE_VOICE = (process.env.LIVE_VOICE ?? "M1").split(",");
 const liveSecret = () =>
   fs
@@ -123,7 +127,9 @@ const fakeModels = (id: string, calls: string[]): Fetch =>
     if (first.startsWith("这是一张学生拍的")) {
       calls.push("recognize");
       await sleep(1200);
-      reply = JSON.stringify(recognizedFor(id));
+      reply = RECOGNIZE_FAIL
+        ? "图片太模糊了，我看不清。"
+        : JSON.stringify(recognizedFor(id));
     } else if (first.startsWith("你是初中老师，正在给一个学生一对一讲这道题")) {
       calls.push("ask");
       await sleep(900);
@@ -480,8 +486,38 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await page.getByText("我先看看题").waitFor({ timeout: 5000 });
     await sleep(500);
     await shot("05");
-    // 06 题目对吗
-    await page.getByText("题目对吗？").waitFor({ timeout: 30_000 * SLOW });
+    // 06 题目对吗；识题失败时第 05 页原地出提示（第 21 页「看不清」）
+    const warn = page.locator(".pg-05 .panel.warn");
+    const got = await Promise.race([
+      page
+        .getByText("题目对吗？")
+        .waitFor({ timeout: 30_000 * SLOW })
+        .then(() => "ok"),
+      warn.waitFor({ timeout: 30_000 * SLOW }).then(() => "warn"),
+    ]).catch(() => "timeout");
+    if (got === "warn") {
+      await sleep(400);
+      const ing = await page.locator(".pg-05 .st.ing").count();
+      if (ing) {
+        res.errors.push(`识题失败后还有 ${ing} 项在转圈`);
+      }
+      if (await page.locator(".pg-05 .who .talk").count()) {
+        res.errors.push("识题失败后老师头像还在说话");
+      }
+      if (!(await page.getByRole("button", { name: "重拍" }).count())) {
+        res.errors.push("识题失败后没有「重拍」");
+      }
+      await shot("05x");
+      if (RECOGNIZE_FAIL) {
+        throw new Stop();
+      }
+      throw new Error(
+        `识题失败（第 05 页提示：${(await warn.innerText()).split("\n")[0]}）`,
+      );
+    }
+    if (got !== "ok") {
+      throw new Error("等「题目对吗？」超时");
+    }
     res.ms.recognized = Date.now() - tUp;
     await page
       .locator(".pg-06 .figbox svg")
@@ -1145,6 +1181,12 @@ const run = async (id: string, mode: string): Promise<Result> => {
     }
     res.ok = res.errors.length === 0;
   } catch (e) {
+    if (e instanceof Stop) {
+      res.ok = res.errors.length === 0;
+      res.ms.total = Date.now() - t0;
+      await browser.close();
+      return res;
+    }
     res.errors.push(
       `中断：${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
     );

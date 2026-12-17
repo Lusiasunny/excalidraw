@@ -657,12 +657,20 @@ export function Reading(props: {
   const queued = sec >= 30;
   const row = (k: "text" | "figure" | "work", title: string, ing: string) => {
     const s = props.rows[k];
+    // 识题失败：没完成的不再转圈
+    const stopped = !!error && s !== "ok";
     return (
       <div className="ckr">
-        <span className={`st ${s}`}>{s === "ok" && <Ic n="check" />}</span>
+        <span className={`st ${stopped ? "stop" : s}`}>
+          {s === "ok" && <Ic n="check" />}
+        </span>
         <div className="tx">
           <b>{title}</b>
-          <span>{props.detail[k] ?? (s === "wait" ? "等一下" : ing)}</span>
+          <span>
+            {stopped
+              ? "没认出来"
+              : props.detail[k] ?? (s === "wait" ? "等一下" : ing)}
+          </span>
         </div>
       </div>
     );
@@ -673,12 +681,12 @@ export function Reading(props: {
         <FlowBar at={1} onBack={props.onCancel} />
         <div className="fbody">
           <div className="rd">
-            <div className="scan">
+            <div className={error ? "scan done" : "scan"}>
               <img src={props.photo} alt="" />
             </div>
             <div>
               <div className="who">
-                <Bot talk />
+                <Bot talk={!error} />
                 <div className="bubble">
                   我先看看题……
                   <br />
