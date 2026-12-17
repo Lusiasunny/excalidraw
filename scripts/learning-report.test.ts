@@ -402,7 +402,8 @@ describe("复盘的证据", () => {
   it("讲法手册从 playbook.ts 里原样取出", async () => {
     const p = await readPlaybook("api/_lib/teacher/playbook.ts");
     expect(p).toMatch(/^讲法手册/);
-    expect(p).toContain("$\\ce{...}$");
+    // v2 讲法手册不写 LaTeX：取出来的字里「$」这类符号原样保留
+    expect(p).toContain("不要写 LaTeX，不要写 $ 和反斜杠");
     expect(await readPlaybook("no/such/file.ts")).toBeNull();
   });
 });
