@@ -62,6 +62,8 @@ export interface LessonProps {
   onBack: () => void;
   /** 第 21 页：备课排队超过 30 秒「换个老师」 */
   onAltTeacher?: () => void;
+  /** 备课失败时「再试一次」 */
+  onRetry?: () => void;
   onReport?: (lessonId: string) => void;
   onSimilar?: (lessonId: string) => void;
   /** 回看时「从头再听」 */
@@ -802,6 +804,14 @@ export default function Lesson(props: LessonProps) {
             <button onClick={() => player?.reconnect()}>重新连接</button>
           </div>
         )}
+        {s?.error &&
+          !s.lessonId &&
+          props.onRetry &&
+          !/讲满|今天/.test(s.error) && (
+            <button className="alt-teacher retry" onClick={props.onRetry}>
+              再试一次
+            </button>
+          )}
         {planWait >= 30 && !altUsed && props.onAltTeacher && (
           <button
             className="alt-teacher"

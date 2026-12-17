@@ -1,4 +1,4 @@
-import { looksLikeQuestion } from "./question";
+import { looksLikeQuestion, takesAsAnswer } from "./question";
 
 describe("老师问你在等回答时：是回答还是在问", () => {
   it("问句开头的是在问", () => {
@@ -32,5 +32,31 @@ describe("老师问你在等回答时：是回答还是在问", () => {
   it("没有问号的普通回答", () => {
     expect(looksLikeQuestion("求 CD 的长")).toBe(false);
     expect(looksLikeQuestion("√100 = 10")).toBe(false);
+  });
+});
+
+describe("等回答时这一句当回答", () => {
+  const ask = { q: "CD 等于多少？", a: "4.8", alts: [], hint: "" };
+  const C1 =
+    "如图是实验室用高锰酸钾制取氧气的装置。（3）试管口放一团棉花的作用是什么？（4）实验结束时，为什么要先把导管移出水面，再熄灭酒精灯？";
+  const read = {
+    q: "这道题要我们求什么？",
+    a: "棉花的作用；为什么先移导管",
+    alts: [],
+    hint: "",
+  };
+  it("不像问句的都是回答", () => {
+    expect(takesAsAnswer("4.8", ask)).toBe(true);
+  });
+  it("像问句、对不上标准答案的是提问", () => {
+    expect(takesAsAnswer("为什么要作高？", ask)).toBe(false);
+  });
+  it("读问时照着题目的问句答，带疑问词也是回答（12-18 预览 C2）", () => {
+    expect(
+      takesAsAnswer("为什么要先把导管移出水面，再熄灭酒精灯？", read, C1),
+    ).toBe(true);
+    expect(takesAsAnswer("棉花的作用是什么？", read, C1)).toBe(true);
+    // 读问时问的别的事还是提问
+    expect(takesAsAnswer("为什么用高锰酸钾不用双氧水？", read, C1)).toBe(false);
   });
 });

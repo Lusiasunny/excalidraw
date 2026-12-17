@@ -153,6 +153,8 @@ type Page =
       /** 从提问记录「去板上看」「再问一次」进来 */
       focus?: { step: number; again?: string };
       autoSave?: boolean;
+      /** 备课失败点「再试一次」的次数：换一个 key 让讲题页重新挂上 */
+      retry?: number;
     }
   | { name: "summary"; id: string }
   | { name: "similar"; id: string }
@@ -368,6 +370,30 @@ export default function TeacherApp() {
     session.current = null;
   };
 
+  /** 跟着一次备课：备好了存照片、地址换成这道题；讲满了标上 */
+  const watchSession = (s: PlanSession, photo: string | null) => {
+    // 备课可能已经结束：attach 会先同步重放已到的事件，所以不能在回调里直接用 off
+    let saved = false;
+    const off = s.attach((e) => {
+      if (e.type === "done" && !saved) {
+        saved = true;
+        if (photo) {
+          void savePhoto(e.lesson.id, photo).catch(() => {});
+        }
+        window.history.replaceState(null, "", `/teacher?id=${e.lesson.id}`);
+        queueMicrotask(() => off());
+      }
+      if (
+        e.type === "error" &&
+        /今天|明天|讲满/.test(e.message) &&
+        /30|太多|满/.test(e.message)
+      ) {
+        markFull();
+        setFull(true);
+      }
+    });
+  };
+
   if (!invite) {
     return (
       <div
@@ -521,28 +547,7 @@ export default function TeacherApp() {
             }
             session.current = null;
             const photo = page.photo;
-            // 备课可能已经结束：attach 会先同步重放已到的事件，所以不能在回调里直接用 off
-            let saved = false;
-            const off = s.attach((e) => {
-              if (e.type === "done" && !saved) {
-                saved = true;
-                void savePhoto(e.lesson.id, photo).catch(() => {});
-                window.history.replaceState(
-                  null,
-                  "",
-                  `/teacher?id=${e.lesson.id}`,
-                );
-                queueMicrotask(() => off());
-              }
-              if (
-                e.type === "error" &&
-                /今天|明天|讲满/.test(e.message) &&
-                /30|太多|满/.test(e.message)
-              ) {
-                markFull();
-                setFull(true);
-              }
-            });
+            watchSession(s, photo);
             setPage({
               name: "lesson",
               problem: page.problem,
@@ -557,7 +562,7 @@ export default function TeacherApp() {
     case "lesson":
       return (
         <Lesson
-          key={page.saved?.doc.id ?? "live"}
+          key={`${page.saved?.doc.id ?? "live"}-${page.retry ?? 0}`}
           problem={page.problem}
           photo={page.photo}
           log={log}
@@ -599,6 +604,21 @@ export default function TeacherApp() {
           }}
           onAltTeacher={
             page.session ? () => page.session?.restart() : undefined
+          }
+          onRetry={
+            page.session && !page.saved
+              ? () => {
+                  // 第 21 页：备课失败（模型忙、超时）给下一步——同一道题重新备，讲题页重新挂上
+                  page.session?.abort();
+                  const s = new PlanSession(page.problem);
+                  watchSession(s, page.photo);
+                  setPage({
+                    ...page,
+                    session: s,
+                    retry: (page.retry ?? 0) + 1,
+                  });
+                }
+              : undefined
           }
           onReport={(id) => go({ name: "summary", id })}
           onSimilar={(id) => go({ name: "similar", id })}

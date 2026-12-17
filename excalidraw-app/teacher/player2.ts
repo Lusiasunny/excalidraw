@@ -23,7 +23,7 @@ import { askedQty, matchWork } from "../../board-core/lesson/work";
 import { qaAsk } from "../../board-core/lesson/qa";
 import { recheckStep } from "../../board-core/lesson/recheck";
 
-import { looksLikeQuestion } from "../../board-core/lesson/question";
+import { takesAsAnswer } from "../../board-core/lesson/question";
 
 import { api, ApiError } from "./api";
 import { loadFontPack } from "./font";
@@ -844,6 +844,16 @@ export class Player2 {
 
   // ── 你问 ──
 
+  /** 老师问你在等回答时这一句当回答（读问时照着题目的问句答也算） */
+  private takesAsAnswer(t: string) {
+    const ask = this.asking;
+    return takesAsAnswer(
+      t,
+      ask,
+      ask && ask === this.doc?.script.readAsk ? this.text : null,
+    );
+  }
+
   /** 输入栏发送：老师问你在等回答时，像回答的当回答；其余都是提问 */
   send(text: string, circle: Pending["circle"] = null, image?: string) {
     const t = text.trim();
@@ -852,14 +862,14 @@ export class Player2 {
       this.ask(t || "这张图我没看懂", circle, image);
       return;
     }
-    if (this.answerWaiter && t && !circle && !looksLikeQuestion(t)) {
+    if (this.answerWaiter && t && !circle && this.takesAsAnswer(t)) {
       const w = this.answerWaiter;
       this.answerWaiter = null;
       w(t);
       return;
     }
     // 老师还在看上一句回答（慢手机上要几秒）：像回答的不当成提问——连点两下发送的同一句不要，换了说法的当下一次回答
-    if (this.asking && t && !circle && !looksLikeQuestion(t)) {
+    if (this.asking && t && !circle && this.takesAsAnswer(t)) {
       if (t !== this.lastSaid) {
         this.early = t;
       }

@@ -415,7 +415,7 @@ const parseOne = (lines: string[]): Script => {
         });
       }
     } else if (tag === "读问") {
-      s.readAsk ||= parseAsk(val);
+      s.readAsk ||= parseAsk(val, { read: true });
     } else if (tag.startsWith("第")) {
       // 模型照抄了格式说明：「第1步：小标题：求斜边AB」
       const title = val.replace(
@@ -578,7 +578,10 @@ const ONLY_NUMBERS = /^[\d.\s,，、A-Za-zΩ°%]+$/;
  * 第 2 段又是一问、「（也算对的写法：…）」「（或…）」写在答案后面、照抄「（逗号隔开）」、
  * 答案只有一个问号、问方法却答了几个数。
  */
-export const parseAsk = (val: string): Ask | null => {
+export const parseAsk = (
+  val: string,
+  o: { read?: boolean } = {},
+): Ask | null => {
   const f = splitBars(val.replace(FMT_NOTE, ""));
   let q = f[0];
   let a = f[1];
@@ -616,10 +619,15 @@ export const parseAsk = (val: string): Ask | null => {
   }
   // 答案本身是一问（12-18 预览 M3：「代入后怎么算？｜-0.5x = -1 时x是多少？」）：她照着答就成了「你问」，
   // 老师一直等。这一问不要；只是句尾多了个问号（「底4，高2？」「把点坐标代入解析式？」）就去掉问号
-  if (looksLikeQuestion(a)) {
+  // 读问「这道题要我们求什么？」的答案本来就是题目的问句（带「什么」「为什么」），不算
+  if (!o.read && looksLikeQuestion(a)) {
     return null;
   }
-  a = a.replace(/\s*[？?]+\s*$/, "");
+  // 照抄了「先写一半，再问」（12-18 预览 C2：答案「（留一半）如果没伸」）：答案是半句，这一问不要
+  if (/留一半|写一半/.test(a)) {
+    return null;
+  }
+  a = a.replace(/\s*[？?]+\s*$/, "").replace(/[；;，,、\s]+$/, "");
   const sentence = (x: string) =>
     /[？?。]/.test(x) || (x.length > 14 && !/[,，、]/.test(x));
   if (altsRaw && sentence(altsRaw)) {
@@ -649,7 +657,11 @@ export const parseAsk = (val: string): Ask | null => {
     a,
     // 「也算对的写法」里写了错的（「向下倾斜不对」「垂直地面不对」，12-18 预览 P2）：不要
     alts: [...new Set([...alts, ...extra])].filter(
-      (x) => x && x !== a && !/不对|错误|是错的|[×✗]/.test(x),
+      (x) =>
+        x &&
+        x !== a &&
+        !/不对|错误|是错的|[×✗]/.test(x) &&
+        !/^也算对的(?:写法|说法)$/.test(x),
     ),
     hint,
     smaller,

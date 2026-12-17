@@ -55,6 +55,12 @@ const SPEED = Number(process.env.SPEED ?? 6);
 const LIVE = process.env.LIVE === "1";
 /** RECOGNIZE_FAIL=1：录好的识题回答换成读不出的字，只查第 05 页「没读出题目」那一下，查完就停 */
 const RECOGNIZE_FAIL = process.env.RECOGNIZE_FAIL === "1";
+/**
+ * PLAN_FAIL=1：备课的模型先一直回 502（像 12-18 预览上 C1 手机那次），查讲题页出「再试一次」、
+ * 点了以后同一道题重新备、接着讲完
+ */
+const PLAN_FAIL = process.env.PLAN_FAIL === "1";
+let planFailing = PLAN_FAIL;
 /** 提前停下（不算中断） */
 class Stop extends Error {}
 const LIVE_VOICE = (process.env.LIVE_VOICE ?? "M1").split(",");
@@ -178,6 +184,9 @@ const fakeModels = (id: string, calls: string[]): Fetch =>
     } else {
       calls.push("solve");
       await sleep(2500);
+      if (planFailing) {
+        return new Response("bad gateway", { status: 502 });
+      }
       reply = S2[id] ?? "";
     }
     return Response.json({ choices: [{ message: { content: reply } }] });
@@ -282,6 +291,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
     calls: [],
   };
   const store = memoryTeacherStore();
+  planFailing = PLAN_FAIL;
   // LIVE 每次都是新学生（同一天跑第二遍时，欢迎页只在第一次出现）
   const day = new Date().toISOString().slice(5, 16).replace(/[-T:]/g, "");
   const student = LIVE
@@ -665,8 +675,48 @@ const run = async (id: string, mode: string): Promise<Result> => {
       await prof.send("Profiler.start");
     }
     await click("开始讲");
-    const tStart = Date.now();
     await page.locator(".tv2b").waitFor({ timeout: 10_000 });
+    if (PLAN_FAIL) {
+      const retry = page.locator(".alt-teacher.retry");
+      if (
+        !(await retry.waitFor({ timeout: 60_000 }).then(
+          () => true,
+          () => false,
+        ))
+      ) {
+        res.errors.push("备课失败后没有「再试一次」");
+      } else {
+        const said = (await state(page))?.error ?? "";
+        if (!said) {
+          res.errors.push("备课失败后没说原因");
+        }
+        await shot("21e");
+        planFailing = false;
+        await retry.click();
+        await page
+          .locator(".alt-teacher.retry")
+          .waitFor({ state: "detached", timeout: 5000 })
+          .catch(() => res.errors.push("点了「再试一次」按钮还在"));
+        // 讲题页重新挂上：等新的播放器（没有出错）再往下
+        await page
+          .waitForFunction(
+            () => {
+              const t = (
+                window as unknown as {
+                  __teacher2?: {
+                    player: { getState: () => { error: string | null } };
+                  };
+                }
+              ).__teacher2;
+              return !!t && !t.player.getState().error;
+            },
+            null,
+            { timeout: 10_000 },
+          )
+          .catch(() => res.errors.push("点了「再试一次」还是出错"));
+      }
+    }
+    const tStart = Date.now();
     if (prof) {
       await sleep(1500);
       const { profile } = await prof.send("Profiler.stop");
