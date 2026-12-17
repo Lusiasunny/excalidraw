@@ -158,16 +158,22 @@ export const checkSimilar = (s: SimilarProblem): string | null => {
   let last: number | null = null;
   for (const line of s.lines) {
     for (const c of chainsIn(line)) {
-      const vals = c.values.filter((v): v is number => v !== null);
-      for (let i = 1; i < vals.length; i++) {
-        const a = vals[i - 1];
-        const b = vals[i];
-        if (Math.abs(a - b) > Math.max(1e-6, Math.abs(b) * 0.01)) {
+      // 只比相邻的两段：中间隔着带未知数的（「½×5×12 = ½×13×CD」里的 ½×13×CD 算不出数）就重新开始，
+      // 不能拿 30 去和后面的 60/13 比（12-18 预览上真模型出的对题全被这样判成算错）
+      let prev: number | null = null;
+      for (const v of c.values) {
+        if (v === null) {
+          prev = null;
+          continue;
+        }
+        if (
+          prev !== null &&
+          Math.abs(prev - v) > Math.max(1e-6, Math.abs(v) * 0.01)
+        ) {
           return `算错了：${line}`;
         }
-      }
-      if (vals.length) {
-        last = vals[vals.length - 1];
+        prev = v;
+        last = v;
       }
     }
   }

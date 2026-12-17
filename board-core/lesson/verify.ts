@@ -285,7 +285,7 @@ export const chainsIn = (line: string): Chain[] => {
   const out: Chain[] = [];
   // 一行里可能有几条（用逗号、分号隔开）
   for (const seg of body.split(
-    /[，；;]|,\s(?=\S)|\\implies|\\Rightarrow|⇒|∴|所以|即/,
+    /[，；;]|,\s(?=\S)|\\implies|\\Rightarrow|⇒|→|∴|所以|即/,
   )) {
     if (!seg.includes("=")) {
       continue;
