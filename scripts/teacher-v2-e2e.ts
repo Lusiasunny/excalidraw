@@ -538,16 +538,44 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await page.locator(".pg-03").waitFor({ timeout: 5000 });
     await sleep(600);
     await shot("03");
-    await page.locator(".pg-03 input[type=file]").setInputFiles(photoFor(id));
-    // 04 框题
-    await page.getByText("就讲这道").waitFor({ timeout: 10_000 });
-    await shot("04");
-    const tUp = Date.now();
-    await click("就讲这道");
-    // 05 正在看题
-    await page.getByText("我先看看题").waitFor({ timeout: 5000 });
-    await sleep(500);
-    await shot("05");
+    // 真模型识题失败时像学生一样「重拍」再来一次（最多两次）
+    let tUp = 0;
+    for (let attempt = 1; ; attempt++) {
+      await page.locator(".pg-03 input[type=file]").setInputFiles(photoFor(id));
+      // 04 框题
+      await page.getByText("就讲这道").waitFor({ timeout: 10_000 });
+      if (attempt === 1) {
+        await shot("04");
+      }
+      tUp = Date.now();
+      await click("就讲这道");
+      // 05 正在看题
+      await page.getByText("我先看看题").waitFor({ timeout: 5000 });
+      await sleep(500);
+      if (attempt === 1) {
+        await shot("05");
+      }
+      if (!LIVE || attempt >= 2) {
+        break;
+      }
+      const first = await Promise.race([
+        page
+          .getByText("题目对吗？")
+          .waitFor({ timeout: 30_000 * SLOW })
+          .then(() => "ok"),
+        page
+          .locator(".pg-05 .panel.warn")
+          .waitFor({ timeout: 30_000 * SLOW })
+          .then(() => "warn"),
+      ]).catch(() => "timeout");
+      if (first !== "warn") {
+        break;
+      }
+      res.notes.push("识题第一次没认出来（模型），重拍再来");
+      await shot("05x");
+      await click("重拍");
+      await page.locator(".pg-03").waitFor({ timeout: 5000 });
+    }
     // 06 题目对吗；识题失败时第 05 页原地出提示（第 21 页「看不清」）
     const warn = page.locator(".pg-05 .panel.warn");
     const got = await Promise.race([
@@ -1075,19 +1103,53 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await page.getByText("一步一步看").waitFor({ timeout: 10_000 });
     await sleep(600);
     await shot("14");
-    // 15 同类题
+    // 15 同类题（真模型可能出不来：页面说「再试一次」。像学生一样点一次，还不行就记下来、返回报告接着走）
     await click(/做一道同类题/);
-    await page.getByText("你的答案").waitFor({ timeout: 15_000 * SLOW });
-    await page
-      .locator(".pg-15 input.field")
-      .fill(LIVE ? similarAnswer || "不会" : "CD = 60/13");
-    await page.locator(".pg-15 input.field").press("Enter");
-    await page
-      .getByText(/对了 · 用时/)
-      .waitFor({ timeout: 5000 })
-      .catch(() => res.errors.push("同类题没判对"));
-    await shot("15");
-    await click("回到报告");
+    const simWarn = page.locator(".pg-15 .panel.warn");
+    const simReady = async () =>
+      Promise.race([
+        page
+          .getByText("你的答案")
+          .waitFor({ timeout: LIVE ? 150_000 : 15_000 })
+          .then(() => "ok"),
+        simWarn
+          .waitFor({ timeout: LIVE ? 150_000 : 15_000 })
+          .then(() => "warn"),
+      ]).catch(() => "timeout");
+    let sim = await simReady();
+    if (sim === "warn" && LIVE) {
+      res.notes.push(
+        `同类题第一次没出来：${(await simWarn.innerText()).split("\n")[0]}`,
+      );
+      await page.getByRole("button", { name: "再试一次" }).click();
+      await sleep(300);
+      sim = await simReady();
+    }
+    if (sim === "ok") {
+      await page
+        .locator(".pg-15 input.field")
+        .fill(LIVE ? similarAnswer || "不会" : "CD = 60/13");
+      await page.locator(".pg-15 input.field").press("Enter");
+      await page
+        .getByText(/对了 · 用时/)
+        .waitFor({ timeout: 5000 })
+        .catch(() => res.errors.push("同类题没判对"));
+      await shot("15");
+      await click("回到报告");
+    } else if (LIVE && sim === "warn") {
+      // 页面照规矩说了「没出好，再试一次」：是免费模型出不来，不算产品出错，返回报告接着测后面的页
+      res.notes.push(
+        `同类题两次都没出来（模型）：${
+          (await simWarn.innerText()).split("\n")[0]
+        }`,
+      );
+      await shot("15x");
+      await page.locator(".pg-15 .fbar .rb").click();
+    } else {
+      throw new Error(
+        sim === "warn" ? "同类题没出来" : "同类题页面既没有题也没有提示",
+      );
+    }
     await page.getByText("一步一步看").waitFor({ timeout: 10_000 });
     await page.locator(".fbar .rb").first().click();
     // 回看（17）：从报告返回 = 打开这道题
