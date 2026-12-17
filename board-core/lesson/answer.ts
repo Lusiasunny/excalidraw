@@ -21,7 +21,11 @@ export interface Answer {
   offTopic: boolean;
 }
 
-const TAG = /^\s*(?:\*\*)?\s*(说|卡|标)\s*(?:\*\*)?\s*[：:]\s*(.*)$/;
+// 行首可以带列表符号（「- 卡：」「1. 卡：」）
+const TAG =
+  /^\s*(?:[-*·•]\s*|\d+\s*[.、)）]\s*)?(?:\*\*)?\s*(说|卡|标)\s*(?:\*\*)?\s*[：:]\s*(.*)$/;
+/** 重复的标签（「卡：卡：…」「说：卡：…」） */
+const MORE_TAGS = /^(?:(?:\*\*)?\s*(?:说|卡|标)\s*(?:\*\*)?\s*[：:]\s*)+/;
 
 export const OFF_TOPIC_SAY = "这个问题我们讲完这道题再聊，先接着看这一步。";
 
@@ -34,9 +38,9 @@ export const parseAnswer = (
   let mark: Mark | null = null;
   const loose: string[] = [];
   // 模型有时把几条写在同一行（「卡：勾股定理… 卡：AB² = 100 卡：AB = 10」，12-18 预览上真模型）：
-  // 空格后面紧跟着「说：」「卡：」「标：」「步：」的地方当换行
+  // 空格或句号后面紧跟着「说：」「卡：」「标：」「步：」的地方当换行
   const lines = stripThink(text).replace(
-    /[ \t\u3000]+(?=(?:\*\*)?\s*(?:说|卡|标|步)\s*(?:\*\*)?\s*[：:])/g,
+    /(?:[ \t\u3000]+|(?<=[。！？!?；;]))(?=(?:\*\*)?\s*(?:说|卡|标|步)\s*(?:\*\*)?\s*[：:])/g,
     "\n",
   );
   for (const raw of lines.split(/\r?\n/)) {
@@ -53,7 +57,10 @@ export const parseAnswer = (
       loose.push(line.replace(/^[-*·]\s*/, ""));
       continue;
     }
-    const val = m[2].replace(/^(老师|AI)\s*[：:]\s*/, "").trim();
+    const val = m[2]
+      .replace(MORE_TAGS, "")
+      .replace(/^(老师|AI)\s*[：:]\s*/, "")
+      .trim();
     if (!val) {
       continue;
     }

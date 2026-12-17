@@ -10,6 +10,8 @@
  * 某一问没写答案（7）。
  */
 
+import { looksLikeQuestion } from "./question.js";
+
 export type MarkAct = "圈" | "荧光" | "箭头" | "直角" | "注" | "描" | "长";
 export const MARK_ACTS: MarkAct[] = [
   "圈",
@@ -607,6 +609,12 @@ export const parseAsk = (val: string): Ask | null => {
   if (!a.replace(/[？?。.…\s]/g, "")) {
     return null;
   }
+  // 答案本身是一问（12-18 预览 M3：「代入后怎么算？｜-0.5x = -1 时x是多少？」）：她照着答就成了「你问」，
+  // 老师一直等。这一问不要；只是句尾多了个问号（「底4，高2？」「把点坐标代入解析式？」）就去掉问号
+  if (looksLikeQuestion(a)) {
+    return null;
+  }
+  a = a.replace(/\s*[？?]+\s*$/, "");
   const sentence = (x: string) =>
     /[？?。]/.test(x) || (x.length > 14 && !/[,，、]/.test(x));
   if (altsRaw && sentence(altsRaw)) {

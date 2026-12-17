@@ -715,6 +715,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
     let shot11 = false;
     let offTested = false;
     let lastWait = "";
+    const tries = new Map<string, number>();
     for (;;) {
       if (Date.now() - tStart > 240_000 * (LIVE ? 2 : 1)) {
         res.errors.push(`讲题超过 ${LIVE ? 8 : 4} 分钟没讲完`);
@@ -766,6 +767,21 @@ const run = async (id: string, mode: string): Promise<Result> => {
             ans = ask?.a ?? "不会";
           }
           lastWait = key;
+          // 同一问答了 3 遍还在等（标准答案过不了判，或者答案本身像一问、发出去成了「你问」）：
+          // 记错，点「不会，讲给我听」往下走，不要空转到 8 分钟
+          const n = (tries.get(key) ?? 0) + 1;
+          tries.set(key, n);
+          if (n >= 3) {
+            res.errors.push(
+              `第 ${st.step} 步「${ask?.q ?? "?"}」答了 ${n - 1} 遍还在等`,
+            );
+            await page
+              .locator(".qk .qb", { hasText: "讲给我听" })
+              .click({ timeout: 5000 })
+              .catch(() => {});
+            await sleep(1500);
+            continue;
+          }
           await page.locator(".b-in").fill(ans);
           await page.locator(".b-in").press("Enter");
           // 判完以前（慢手机上要几秒）不再答：同一句答两遍，第二遍就成了「你问」

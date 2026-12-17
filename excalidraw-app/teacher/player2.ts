@@ -23,8 +23,9 @@ import { askedQty, matchWork } from "../../board-core/lesson/work";
 import { qaAsk } from "../../board-core/lesson/qa";
 import { recheckStep } from "../../board-core/lesson/recheck";
 
+import { looksLikeQuestion } from "../../board-core/lesson/question";
+
 import { api, ApiError } from "./api";
-import { looksLikeQuestion } from "./question";
 import { loadFontPack } from "./font";
 import { Ctl } from "./board";
 import { C } from "./stage";

@@ -532,6 +532,17 @@ describe("打断提问的回答", () => {
       "勾股定理：a² + b² = c²",
     ]);
   });
+  it("「卡：卡：」重复标签、句号后紧跟标签、列表符号开头：卡上不留「卡：」（12-18 预览 M3）", () => {
+    expect(
+      parseAnswer("卡：卡：这道题第2步用的是直角三角形的面积公式").card,
+    ).toEqual(["这道题第2步用的是直角三角形的面积公式"]);
+    const a = parseAnswer(
+      "说：OA 和 OB 是两条直角边。卡：S = OA×OB÷2\n- 卡：OA = 2，OB = 4",
+    );
+    expect(a.say).toEqual(["OA 和 OB 是两条直角边。"]);
+    expect(a.card).toEqual(["S = OA×OB÷2", "OA = 2，OB = 4"]);
+    expect(parseAnswer("**卡**：AB = 10").card).toEqual(["AB = 10"]);
+  });
   it("没按格式写：整段当「说」，卡片用第一句", () => {
     const a = parseAnswer(
       "因为三角形面积可以用两种方法算。所以 CD=4.8。",

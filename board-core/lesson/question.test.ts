@@ -20,6 +20,15 @@ describe("老师问你在等回答时：是回答还是在问", () => {
     expect(looksLikeQuestion("CD = 4.8？")).toBe(false);
     expect(looksLikeQuestion("勾股定理?")).toBe(false);
   });
+  it("句尾是「吗」「呢」的，没打问号也是在问", () => {
+    expect(looksLikeQuestion("可以用勾股定理吗")).toBe(true);
+    expect(looksLikeQuestion("那 CD 呢")).toBe(true);
+  });
+  it("「可以」「能」开头的回答不是问（老师问「能不能直接相加？」）", () => {
+    expect(looksLikeQuestion("可以")).toBe(false);
+    expect(looksLikeQuestion("可以，单位一样")).toBe(false);
+    expect(looksLikeQuestion("能")).toBe(false);
+  });
   it("没有问号的普通回答", () => {
     expect(looksLikeQuestion("求 CD 的长")).toBe(false);
     expect(looksLikeQuestion("√100 = 10")).toBe(false);
