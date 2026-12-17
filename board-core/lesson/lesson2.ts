@@ -1,0 +1,344 @@
+/**
+ * v2 脚本的整理（服务端备课完、浏览器开讲前都能用，纯函数）：
+ * - 模型没写「问」：程序挖空兜底，放成一个老师问你（v2 文档 9.2「没写够时程序挖空兜底」）；
+ * - 模型没写「读」：按题干的逗号切出条件，老师照着读（不标图）；没写「读问」：问「要求什么」，答案是问句；
+ * - 每步的「词」：没写就从标题和板书里取（字母、数）；
+ * - 「问」的答案也要过验算：数值答案要在这一步或下一步的板书里算得出来；
+ * - 「读」的那段字在题干里的位置（划线用），空格、全角半角不同也找得到。
+ */
+import { makeTryIt } from "./tryit.js";
+import { chainsIn } from "./verify.js";
+import { valueOf } from "./judge.js";
+import { speakText } from "./speech.js";
+import { handText } from "./hand.js";
+
+import type { StepText } from "./identify.js";
+import type { Ask, ReadLine, Script, Step } from "./script.js";
+
+const strip = (s: string) => s.replace(/\$/g, "").trim();
+
+/** 没有「问」时：挖空最后一个算出的数，放成老师问你 */
+export const ensureAsks = (script: Script): string | null => {
+  const has = script.steps.some((st) => st.beats.some((b) => b.ask));
+  if (has) {
+    return null;
+  }
+  const t = makeTryIt(script);
+  if (!t || t.kind !== "number" || !t.math) {
+    return null;
+  }
+  const st = script.steps[t.step];
+  if (!st) {
+    return null;
+  }
+  const beat = st.beats[t.beat];
+  // 把挖空的那一行拆成「先写一半」：问在这一拍前面，答对了再写这一行
+  const ask: Ask = {
+    q: `${t.math.replace(/\s*=\s*\?$/, "")}，等于多少？`,
+    a: t.answer,
+    alts: [],
+    hint: "一步一步代进去算",
+  };
+  st.beats.splice(t.beat, 0, { say: ask.q, write: [], marks: [], ask });
+  if (beat && !beat.say) {
+    beat.say = `对，等于 ${t.answer}。`;
+  }
+  return "模型没写「问」，程序挖空出了一个";
+};
+
+const QUESTION =
+  /(求|问|试求|请求出|计算|写出|说明|判断|画出|作出|是多少|多少|为什么|填)/;
+
+/** 题干按标点切成条件和问句 */
+export const splitProblem = (text: string) => {
+  const parts = text
+    .replace(/\n/g, "。")
+    .split(/(?<=[，,。；;：:])/)
+    .map((x) => x.trim())
+    .filter((x) => x.replace(/[，,。；;：:]/g, "").length >= 2);
+  const conds: string[] = [];
+  const asks: string[] = [];
+  for (const p of parts) {
+    (QUESTION.test(p) || /[（(]\s*\d\s*[)）]/.test(p) ? asks : conds).push(
+      p.replace(/[，,。；;：:]$/, ""),
+    );
+  }
+  return { conds, asks };
+};
+
+/** 没有「读」时程序补上；没有「读问」时问「要求什么」 */
+export const ensureRead = (script: Script, problem: string): string[] => {
+  const notes: string[] = [];
+  const { conds, asks } = splitProblem(problem);
+  if (!script.read.length && conds.length) {
+    script.read = conds
+      .filter((c) => !/^如图/.test(c) || c.length > 4)
+      .slice(0, 6)
+      .map((c): ReadLine => ({ text: c, marks: [] }));
+    notes.push("模型没写「读」，按题干切出条件");
+  }
+  if (!script.readAsk) {
+    const q = asks.join("，").replace(/^(则|那么|求证)?/, "");
+    if (q) {
+      script.readAsk = {
+        q: "这道题要我们求什么？",
+        a: q.slice(0, 30),
+        alts: [],
+        hint: "看题目最后一句问的是什么",
+      };
+      notes.push("模型没写「读问」，用题干的问句");
+    }
+  }
+  return notes;
+};
+
+/** 每步的「词」：没写就从标题和板书取（字母串、数） */
+export const ensureWords = (script: Script) => {
+  for (const st of script.steps) {
+    if (st.words?.length) {
+      continue;
+    }
+    const text = [st.title, ...st.beats.flatMap((b) => b.write)].join(" ");
+    const words = new Set<string>();
+    for (const m of text.matchAll(/∠?[A-Z][A-Z0-9'′]*|\d+(?:\.\d+)?/g)) {
+      words.add(m[0]);
+    }
+    st.words = [...words].slice(0, 12);
+  }
+};
+
+/** 这一步和下一步板书里算出来的数 */
+const valuesNear = (steps: Step[], si: number) => {
+  const vals: number[] = [];
+  for (const st of steps.slice(si, si + 2)) {
+    for (const b of st.beats) {
+      for (const w of b.write) {
+        for (const c of chainsIn(w)) {
+          for (const v of c.values) {
+            if (v !== null) {
+              vals.push(v);
+            }
+          }
+        }
+        const v = valueOf(strip(w));
+        if (v !== null) {
+          vals.push(v);
+        }
+      }
+    }
+  }
+  return vals;
+};
+
+/** 「问」的数值答案在板书里对不上的，返回问题（发回模型改，或者去掉这一问） */
+export const checkAsks = (script: Script): string[] => {
+  const bad: string[] = [];
+  script.steps.forEach((st, si) => {
+    for (const b of st.beats) {
+      if (!b.ask) {
+        continue;
+      }
+      const v = valueOf(b.ask.a);
+      if (v === null) {
+        continue;
+      }
+      const near = valuesNear(script.steps, si);
+      if (
+        near.length &&
+        !near.some((x) => Math.abs(x - v) <= 1e-6 * Math.max(1, Math.abs(v)))
+      ) {
+        bad.push(
+          `第${si + 1}步问「${b.ask.q}」的答案是 ${
+            b.ask.a
+          }，但这一步的板书里算出来的数没有它`,
+        );
+      }
+      // 提示里不能含答案
+      if (b.ask.hint && b.ask.hint.includes(b.ask.a) && b.ask.a.length >= 2) {
+        b.ask.hint = "";
+      }
+    }
+  });
+  return bad;
+};
+
+/** 对不上的问去掉（还剩一个都没有时由 ensureAsks 补） */
+export const dropBadAsks = (script: Script) => {
+  for (const st of script.steps) {
+    st.beats = st.beats.filter((b) => {
+      if (!b.ask) {
+        return true;
+      }
+      const v = valueOf(b.ask.a);
+      if (v === null) {
+        return true;
+      }
+      const si = script.steps.indexOf(st);
+      const near = valuesNear(script.steps, si);
+      return (
+        !near.length ||
+        near.some((x) => Math.abs(x - v) <= 1e-6 * Math.max(1, Math.abs(v)))
+      );
+    });
+  }
+};
+
+/** 一道题最多 3 个「问」：多了只留前 3 个（读问不算） */
+export const capAsks = (script: Script, max = 3) => {
+  let n = 0;
+  for (const st of script.steps) {
+    const kept = [];
+    for (const b of st.beats) {
+      if (b.ask && ++n > max) {
+        continue;
+      }
+      kept.push(b);
+    }
+    st.beats = kept;
+  }
+};
+
+/** 「读」的那段字在题干里的位置；找不到返回 null。比较时忽略空格、全角半角、乘号写法 */
+export const locateSpan = (
+  problem: string,
+  seg: string,
+): [number, number] | null => {
+  const norm = (c: string) =>
+    c
+      .replace(/[＝]/g, "=")
+      .replace(/[，]/g, ",")
+      .replace(/[（]/g, "(")
+      .replace(/[）]/g, ")")
+      .replace(/[：]/g, ":")
+      .replace(/[−–—]/g, "-")
+      .replace(/[·⋅]/g, "×")
+      .toLowerCase();
+  const map: number[] = [];
+  let flat = "";
+  [...problem].forEach((c, i) => {
+    if (/\s/.test(c)) {
+      return;
+    }
+    flat += norm(c);
+    for (let k = 0; k < norm(c).length; k++) {
+      map.push(i);
+    }
+  });
+  const key = [...seg]
+    .filter((c) => !/\s/.test(c))
+    .map(norm)
+    .join("")
+    .replace(/[,。.;；]$/, "");
+  if (!key) {
+    return null;
+  }
+  let at = flat.indexOf(key);
+  let len = key.length;
+  if (at < 0) {
+    // 退一步：去掉开头的「已知」「在」「如图」再找
+    const k2 = key.replace(/^(已知|在|如图,?|其中|且)/, "");
+    at = k2.length >= 2 ? flat.indexOf(k2) : -1;
+    len = k2.length;
+  }
+  if (at < 0) {
+    return null;
+  }
+  const start = map[at];
+  const end = (map[at + len - 1] ?? map[map.length - 1]) + 1;
+  return [start, end];
+};
+
+/** 读题时老师说的话：模型写了就用，没写就把那段字变成口语 */
+export const readSay = (r: ReadLine & { say?: string }) =>
+  r.say || speakText(r.text);
+
+/** v2 整理的总入口（服务端备课完调用一次） */
+/** 脚本里所有会上板、上卡片的字改成手写写法（模型漏写的 LaTeX、v1.0 旧题）；返回改了几处 */
+export const handScript = (script: Script): number => {
+  let n = 0;
+  const h = (x: string) => {
+    const y = handText(x);
+    if (y !== x) {
+      n++;
+    }
+    return y;
+  };
+  const ask = (a: Ask) => {
+    a.q = h(a.q);
+    a.a = h(a.a);
+    a.alts = a.alts.map(h);
+    a.hint = h(a.hint);
+    if (a.smaller) {
+      a.smaller = h(a.smaller);
+    }
+  };
+  for (const k of Object.keys(script.answers)) {
+    script.answers[Number(k)] = h(String(script.answers[Number(k)]));
+  }
+  for (const st of script.steps) {
+    st.title = h(st.title);
+    for (const b of st.beats) {
+      b.say = h(b.say);
+      b.write = b.write.map(h);
+      if (b.ask) {
+        ask(b.ask);
+      }
+      if (b.key) {
+        b.key.t = h(b.key.t);
+        b.key.d = h(b.key.d);
+      }
+    }
+  }
+  for (const r of script.read ?? []) {
+    r.text = h(r.text);
+  }
+  if (script.readAsk) {
+    ask(script.readAsk);
+  }
+  for (const p of script.pitfalls ?? []) {
+    p.wrong = h(p.wrong);
+    p.rule = h(p.rule);
+  }
+  script.pitfall = h(script.pitfall);
+  return n;
+};
+
+export const finishScript = (script: Script, problem: string): string[] => {
+  const notes: string[] = [];
+  const latex = handScript(script);
+  if (latex) {
+    notes.push(`模型写了 ${latex} 处 LaTeX，改成手写写法`);
+  }
+  const bad = checkAsks(script);
+  if (bad.length) {
+    notes.push(...bad.map((b) => `去掉对不上的问：${b}`));
+    dropBadAsks(script);
+  }
+  capAsks(script);
+  const a = ensureAsks(script);
+  if (a) {
+    notes.push(a);
+  }
+  notes.push(...ensureRead(script, problem));
+  ensureWords(script);
+  return notes;
+};
+
+/**
+ * 认步骤用的每一步的字（identify.ts 的 StepText）：第 0 步是读题（题干 + 读题的条件），
+ * 之后每一步是标题、词、板书和说的话。v1.0 的旧脚本没有 read、words 也能用。
+ */
+export const stepTextsOf = (script: Script, problem: string): StepText[] => [
+  {
+    step: 0,
+    title: "读题",
+    words: (script.read ?? []).map((r) => r.text),
+    lines: [problem],
+  },
+  ...script.steps.map((st, i) => ({
+    step: i + 1,
+    title: st.title,
+    words: st.words ?? [],
+    lines: st.beats.flatMap((b) => [...b.write, b.say]).filter(Boolean),
+  })),
+];

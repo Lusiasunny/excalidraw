@@ -4,7 +4,11 @@
  * | op | 做什么 | 鉴权 |
  * | recognize | 照片 → 题目（照片不存） | 邀请口令 |
  * | plan | 题目 → 图程序 + 讲解脚本（SSE：status / figure / done / error） | 邀请口令 |
- * | ask | 打断提问 → 回答（说 / 卡 / 标） | 邀请口令 |
+ * | ask | 你问 → 第几步 + 回答（说 / 卡 / 标）；记进提问记录 | 邀请口令 |
+ * | judge | 老师问你：学生的回答（文字或手写照片）→ 对 / 错 / 哪种错 | 邀请口令 |
+ * | asks | 提问记录：列表、加一条（老师问你）、标懂了 / 还没懂 | 邀请口令 |
+ * | prefs | 读、写设置 | 邀请口令 |
+ * | wipe | 删除这个学生的全部记录 | 邀请口令 |
  * | events | 记录事件（批量） | 邀请口令 |
  * | list / get | 我的题、某道题（附板书用到的汉字笔画） | 邀请口令 |
  * | report | 我的学习报告 | 邀请口令 |
@@ -19,6 +23,9 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
 import { buildFigure } from "../board-core/figure/index.js";
+import { identifyStep, stepFromModel } from "../board-core/lesson/identify.js";
+import { isGiveUp, judgeAnswer } from "../board-core/lesson/judge.js";
+import { stepTextsOf } from "../board-core/lesson/lesson2.js";
 import {
   looksOffTopic,
   OFF_TOPIC_SAY,
@@ -35,10 +42,16 @@ import {
   teacherEndpoint,
 } from "./_lib/teacher/models.js";
 import { planLesson, recognize } from "./_lib/teacher/plan.js";
-import { askPrompt } from "./_lib/teacher/prompts.js";
+import {
+  askPrompt,
+  HANDWRITING_PROMPT,
+  judgePrompt,
+} from "./_lib/teacher/prompts.js";
 import { cnDate, DAY_QUOTA, redisTeacherStore } from "./_lib/teacher/store.js";
 
 import type { Anchor } from "../board-core/figure/types.js";
+import type { IdentifyHow } from "../board-core/lesson/identify.js";
+import type { Ask } from "../board-core/lesson/script.js";
 import type { Fetch } from "./_lib/teacher/models.js";
 import type {
   Glyphs,
@@ -47,6 +60,7 @@ import type {
   Recognized,
 } from "../board-core/lesson/doc.js";
 import type {
+  AskRecord,
   LessonSummary,
   QuotaKind,
   TeacherStore,
@@ -84,7 +98,47 @@ const problemSchema = z.object({
   subject: z.enum(["数学", "物理", "化学"]),
   text: z.string().trim().min(4).max(2000),
   figure: figureSchema,
+  // v2 识题多认的（确认页可能改过），备课只用年级；作答留着给讲完对步骤
+  grade: z.string().max(10).optional(),
+  work: z
+    .array(
+      z.object({
+        text: z.string().max(200),
+        box: z.array(z.number()).length(4).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
+
+const imageUrl = z
+  .string()
+  .max(4_400_000)
+  .regex(/^data:image\/(jpeg|png|webp);base64,/);
+
+const askRecordSchema = z.object({
+  kind: z.literal("teacher"),
+  lesson: z.string().regex(LESSON_ID),
+  step: z.number().int().min(0).max(20),
+  q: z.string().max(300),
+  a: z.string().max(300),
+  said: z.string().max(300).optional(),
+  ok: z.boolean().nullable().optional(),
+  tries: z.number().int().min(0).max(10).optional(),
+});
+
+/** 设置：字段由页面定，这里只限大小（最多 30 项，值是短字、数、开关或短列表） */
+const prefsSchema = z
+  .record(
+    z.string().regex(/^[a-zA-Z]{1,20}$/),
+    z.union([
+      z.string().max(40),
+      z.number(),
+      z.boolean(),
+      z.array(z.string().max(20)).max(6),
+    ]),
+  )
+  .refine((o) => Object.keys(o).length <= 30);
 
 const eventSchema = z.object({
   /** 客户端时间（毫秒） */
@@ -105,19 +159,47 @@ const bodySchema = z.discriminatedUnion("op", [
     op: z.literal("recognize"),
     invite,
     // Vercel 请求体上限 4.5 MB；页面先把照片缩到长边 1600 像素的 JPEG（约 300 KB）
-    image: z
-      .string()
-      .max(4_400_000)
-      .regex(/^data:image\/(jpeg|png|webp);base64,/),
+    image: imageUrl,
   }),
   z.object({ op: z.literal("plan"), invite, problem: problemSchema }),
   z.object({
     op: z.literal("ask"),
     invite,
     lesson: z.string().regex(LESSON_ID),
+    /** 老师讲到第几步（1 起；0 = 读题） */
     step: z.number().int().min(0).max(20),
     question: z.string().trim().min(1).max(300),
+    /** 浏览器认出的步（圈了、说了第几步、关键词），认不出不传 */
+    guess: z.number().int().min(0).max(20).optional(),
+    guessHow: z.enum(["circle", "mention", "words"]).optional(),
+    /** 圈住的板书 / 卡片的字 */
+    circled: z.string().max(300).optional(),
+    /** 讲完了（问哪一步都行，不按「还没讲到」打折） */
+    finished: z.boolean().optional(),
+    /** 「还没懂」再问：上一次的回答 */
+    again: z.string().max(1200).optional(),
   }),
+  z.object({
+    op: z.literal("judge"),
+    invite,
+    lesson: z.string().regex(LESSON_ID),
+    /** 哪一步的问（0 = 读题时的「要求什么」） */
+    step: z.number().int().min(0).max(20),
+    q: z.string().max(300),
+    input: z.string().trim().max(300).optional(),
+    /** 写在板上的回答：那一块导出的图片 */
+    image: imageUrl.optional(),
+  }),
+  z.object({
+    op: z.literal("asks"),
+    invite,
+    add: askRecordSchema.optional(),
+    mark: z
+      .object({ id: z.string().regex(LESSON_ID), understood: z.boolean() })
+      .optional(),
+  }),
+  z.object({ op: z.literal("prefs"), invite, set: prefsSchema.optional() }),
+  z.object({ op: z.literal("wipe"), invite, confirm: z.literal("删除全部") }),
   z.object({
     op: z.literal("events"),
     invite,
@@ -193,8 +275,15 @@ const anchorsOf = (doc: LessonDoc): Record<string, Anchor> => {
   }
 };
 
-const stepText = (doc: LessonDoc, i: number) => {
-  const st = doc.script.steps[Math.min(i, doc.script.steps.length - 1)];
+/** 第 n 步（1 起；0 = 读题）的标题和讲的内容 */
+const stepText = (doc: LessonDoc, n: number) => {
+  if (n <= 0) {
+    return {
+      title: "读题",
+      text: (doc.script.read ?? []).map((r) => r.text).join("；"),
+    };
+  }
+  const st = doc.script.steps[Math.min(n, doc.script.steps.length) - 1];
   return st
     ? {
         title: st.title,
@@ -204,6 +293,34 @@ const stepText = (doc: LessonDoc, i: number) => {
           .slice(0, 1200),
       }
     : { title: "", text: "" };
+};
+
+/** 第 n 步的问（0 = 读题的「要求什么」）：按问题的字找，找不到用这一步的第一个 */
+const findAsk = (doc: LessonDoc, n: number, q: string): Ask | null => {
+  if (n <= 0) {
+    return doc.script.readAsk ?? null;
+  }
+  const asks = (doc.script.steps[n - 1]?.beats ?? [])
+    .map((b) => b.ask)
+    .filter((a): a is Ask => !!a);
+  return asks.find((a) => a.q === q) ?? asks[0] ?? null;
+};
+
+/** 判答模型的回答：「对」「错」「错：丢 ½」「不确定」 */
+const parseJudge = (text: string) => {
+  const line =
+    text
+      .replace(/<think>[\s\S]*?<\/think>/g, "")
+      .trim()
+      .split(/\r?\n/)[0] ?? "";
+  if (/^\s*对/.test(line)) {
+    return { ok: true as const, pitfall: null };
+  }
+  const m = /^\s*错\s*(?:[：:]\s*(.+))?/.exec(line);
+  if (m) {
+    return { ok: false as const, pitfall: m[1]?.trim() || null };
+  }
+  return { ok: null, pitfall: null };
 };
 
 export interface Deps {
@@ -361,7 +478,9 @@ const route = async (
       }
       const anchors = anchorsOf(doc);
       const names = Object.keys(anchors);
-      const st = stepText(doc, body.step);
+      const total = doc.script.steps.length;
+      const current = Math.min(body.step, total);
+      const st = stepText(doc, current);
       if (
         looksOffTopic(
           body.question,
@@ -376,6 +495,8 @@ const route = async (
             mark: null,
             offTopic: true,
           },
+          step: current,
+          how: "current",
           model: null,
           ms: 0,
         });
@@ -387,6 +508,21 @@ const route = async (
       if (!(await quota("ask"))) {
         return fail(429, "quota", "今天问的问题太多了，明天再来");
       }
+      // 认步骤 1–3 层（v2 文档 9.6）：浏览器认出的（圈了）优先，再按问题的字认
+      const finished = body.finished ?? false;
+      const found: { step: number; how: IdentifyHow } | null =
+        body.guess !== undefined
+          ? {
+              step: Math.min(body.guess, total),
+              how: body.guessHow ?? "circle",
+            }
+          : identifyStep({
+              question: body.question,
+              steps: stepTextsOf(doc.script, doc.problem.text),
+              current,
+              finished,
+            });
+      const shown = finished ? total : Math.max(current, found?.step ?? 0);
       const r = await callModels(
         ep,
         MODELS.ask(),
@@ -395,10 +531,16 @@ const route = async (
             role: "user",
             content: askPrompt({
               problem: doc.problem.text,
-              stepTitle: st.title,
-              stepText: st.text,
+              steps: Array.from({ length: shown }, (_, i) => ({
+                n: i + 1,
+                ...stepText(doc, i + 1),
+              })),
+              guess: found?.step ?? null,
+              current,
+              circled: body.circled,
               question: body.question,
               names,
+              again: body.again,
             }),
           },
         ],
@@ -410,11 +552,177 @@ const route = async (
           fetchImpl: deps.fetchImpl,
         },
       );
+      // 第 4 层：回答的第一行「步：2」
+      const fromModel = stepFromModel(r.content, total);
+      const step = found?.step ?? fromModel ?? current;
+      const how: IdentifyHow = found
+        ? found.how
+        : fromModel !== null
+        ? "model"
+        : "current";
+      const answer = parseAnswer(r.content, anchors);
+      const id = newId();
+      if (!answer.offTopic) {
+        const rec: AskRecord = {
+          id,
+          t: Date.now(),
+          kind: "you",
+          lesson: doc.id,
+          step,
+          q: body.question,
+          a: (answer.card.length ? answer.card : answer.say).join("\n"),
+        };
+        await store.addAsk(student, rec);
+      }
+      return ok({ answer, step, how, id, model: r.model, ms: r.ms });
+    }
+
+    case "judge": {
+      const doc = (await store.getLesson(body.lesson)) as LessonDoc | null;
+      if (!doc || doc.student !== student) {
+        return fail(404, "not_found", "找不到这道题");
+      }
+      const ask = findAsk(doc, body.step, body.q);
+      if (!ask) {
+        return fail(404, "not_found", "找不到这个问题");
+      }
+      let input = body.input ?? "";
+      let hand: { text: string; model: string } | null = null;
+      if (body.image) {
+        const ep = needModel();
+        if (!ep) {
+          return fail(503, "model_not_configured", "模型服务没配好");
+        }
+        if (!(await quota("hand"))) {
+          return fail(
+            429,
+            "quota",
+            `今天看手写的次数用完了（每天 ${DAY_QUOTA.hand} 次），打字回答吧`,
+          );
+        }
+        const r = await callModels(
+          ep,
+          MODELS.recognize(),
+          [
+            {
+              role: "user",
+              content: [
+                { type: "image_url", image_url: { url: body.image } },
+                { type: "text", text: HANDWRITING_PROMPT },
+              ],
+            },
+          ],
+          {
+            deadline: Math.min(deadline, Date.now() + 30_000),
+            timeoutMs: 25_000,
+            maxTokens: 300,
+            temperature: 0.1,
+            fetchImpl: deps.fetchImpl,
+          },
+        );
+        const text = r.content
+          .replace(/<think>[\s\S]*?<\/think>/g, "")
+          .trim()
+          .slice(0, 300);
+        if (!text || /认不出/.test(text) || /^[□\s]+$/.test(text)) {
+          return ok({ ok: null, how: "unreadable", text: "" });
+        }
+        hand = { text, model: r.model };
+        input = text;
+      }
+      if (!input) {
+        return fail(400, "bad_request", "没有回答");
+      }
+      const pitfalls = doc.script.pitfalls ?? [];
+      const ruled = judgeAnswer(ask, input, pitfalls);
+      if (ruled.ok !== null) {
+        return ok({
+          ok: ruled.ok,
+          how: ruled.how,
+          pitfall: ruled.ok === false ? ruled.pitfall ?? null : null,
+          text: hand?.text,
+        });
+      }
+      if (isGiveUp(input)) {
+        return ok({
+          ok: false,
+          how: "giveup",
+          pitfall: null,
+          text: hand?.text,
+        });
+      }
+      const ep = needModel();
+      if (!ep || !(await quota("judge"))) {
+        // 判不了：当作没对上，给提示（不卡住讲题）
+        return ok({ ok: null, how: "unsure", pitfall: null, text: hand?.text });
+      }
+      const r = await callModels(
+        ep,
+        MODELS.ask(),
+        [
+          {
+            role: "user",
+            content: judgePrompt({
+              problem: doc.problem.text,
+              q: ask.q,
+              a: ask.a,
+              alts: ask.alts,
+              input,
+              pitfalls: pitfalls.map((p) => `${p.name}（答成 ${p.wrong}）`),
+            }),
+          },
+        ],
+        {
+          deadline: Math.min(deadline, Date.now() + 20_000),
+          timeoutMs: 15_000,
+          maxTokens: 60,
+          temperature: 0,
+          fetchImpl: deps.fetchImpl,
+        },
+      );
+      const j = parseJudge(r.content);
+      const pf = j.pitfall
+        ? pitfalls.find((p) => j.pitfall!.includes(p.name)) ?? null
+        : null;
       return ok({
-        answer: parseAnswer(r.content, anchors),
+        ok: j.ok,
+        how: "model",
+        pitfall: pf,
+        text: hand?.text,
         model: r.model,
-        ms: r.ms,
       });
+    }
+
+    case "asks": {
+      if (body.add) {
+        await store.addAsk(student, {
+          ...body.add,
+          id: newId(),
+          t: Date.now(),
+        });
+      }
+      if (body.mark) {
+        await store.markAsk(student, body.mark.id, body.mark.understood);
+      }
+      return ok({ asks: await store.listAsks(student, 200) });
+    }
+
+    case "prefs": {
+      if (body.set) {
+        const merged = { ...(await store.getPrefs(student)), ...body.set };
+        if (Object.keys(merged).length > 30) {
+          return fail(413, "too_large", "设置太多了");
+        }
+        await store.setPrefs(student, merged);
+        return ok({ prefs: merged });
+      }
+      return ok({ prefs: await store.getPrefs(student) });
+    }
+
+    case "wipe": {
+      const n = await store.wipe(student);
+      console.info(`[lesson] wipe ${n} keys`);
+      return ok({ wiped: true });
     }
 
     case "events": {
@@ -499,7 +807,7 @@ const planStream = (
         });
         const doc: LessonDoc = {
           id: newId(),
-          v: 1,
+          v: 2,
           student,
           createdAt: Date.now(),
           problem,

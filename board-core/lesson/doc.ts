@@ -7,6 +7,9 @@ import type { Script } from "./script.js";
 import type { TryIt } from "./tryit.js";
 import type { Issue } from "./verify.js";
 
+/** 照片上的一块：[左, 上, 右, 下]，按照片宽高的千分比（0–1000） */
+export type PhotoBox = [number, number, number, number];
+
 export interface Recognized {
   subject: "数学" | "物理" | "化学";
   text: string;
@@ -16,6 +19,18 @@ export interface Recognized {
     objects?: string[];
     relations?: string[];
   } | null;
+  /** v2：年级（认不出是空） */
+  grade?: string;
+  /** v2：学生自己写的作答，一行一项 */
+  work?: { text: string; box?: PhotoBox }[];
+  /** v2：拿不准的字和候选（06 页标黄） */
+  unsure?: { text: string; cands: string[]; why?: string }[];
+  /** v2：照片里不止一道题时，每道题的位置（21 页选一道） */
+  problems?: { no: string; brief: string; box?: PhotoBox }[];
+  /** v2：看不清的地方（「第 2 行看不清」） */
+  unclear?: string[];
+  /** v2：不是初中数理化的题时，说是什么（「语文阅读题」） */
+  other?: string;
 }
 
 export interface LessonFigure {
@@ -44,7 +59,8 @@ export interface LessonPlan {
 
 export interface LessonDoc extends LessonPlan {
   id: string;
-  v: 1;
+  /** 1 = v1.0 备的课（没有读、问、键，板书可能有 LaTeX）；2 = v2 */
+  v: 1 | 2;
   student: string;
   createdAt: number;
   problem: Recognized;

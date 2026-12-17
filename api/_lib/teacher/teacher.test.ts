@@ -29,7 +29,14 @@ const EP: ModelEndpoint = {
   key: "test-key",
 };
 
-type Kind = "recognize" | "solve" | "figure" | "choice" | "ask";
+type Kind =
+  | "recognize"
+  | "solve"
+  | "figure"
+  | "choice"
+  | "ask"
+  | "judge"
+  | "hand";
 type Reply = string | { status: number };
 type Handler = (o: {
   model: string;
@@ -53,7 +60,9 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
     figure: () => REFERENCE[id].program,
     choice: () => "{}",
     ask: () =>
-      "说：CD 是斜边上的高。\n说：用面积算两遍就能求出来。\n卡：$\\frac12 AC\\cdot BC=\\frac12 AB\\cdot CD$\n标：荧光 CD",
+      "步：2\n说：CD 是斜边上的高。\n说：用面积算两遍就能求出来。\n卡：½ × AC × BC = ½ × AB × CD\n标：荧光 CD",
+    judge: () => "对",
+    hand: () => "CD = 4.8",
   };
   const text = (c: unknown) =>
     typeof c === "string"
@@ -65,7 +74,11 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
     const prompt = text(body.messages[body.messages.length - 1].content);
     const kind: Kind = first.startsWith("这是一张学生拍的")
       ? "recognize"
-      : first.startsWith("你是初中老师，正在给学生讲")
+      : first.startsWith("这是一个初中生在白板上手写")
+      ? "hand"
+      : first.startsWith("你在判断一个初中生")
+      ? "judge"
+      : first.startsWith("你是初中老师，正在给")
       ? "ask"
       : first.includes("「你来试」的选择题")
       ? "choice"
@@ -285,35 +298,11 @@ describe("备课（10 道题，假模型回实测录下的输出）", () => {
     expect(numericValue(plan.script.answers[1])).toBeCloseTo(4.8, 6);
   });
 
-  it("没有数值的题另出选择题：合格就用，不合格退回「先想一想」", async () => {
-    const good = fakeModels("P4", {
-      choice: () =>
-        JSON.stringify({
-          part: 1,
-          q: "u=30 cm 时光屏上成什么像？",
-          a: "倒立缩小的实像",
-          wrong: ["倒立放大的实像", "正立放大的虚像"],
-        }),
-    });
-    const plan = await planLesson(R.P4, ctxFor(good.fetchImpl));
-    expect(plan.tryIt).toMatchObject({
-      kind: "choice",
-      answer: "倒立缩小的实像",
-    });
-    expect(plan.tryIt!.options).toHaveLength(3);
-    // 错误选项其实也对（和答案一样）：不用
-    const bad = fakeModels("P4", {
-      choice: () =>
-        JSON.stringify({
-          part: 1,
-          q: "成什么像？",
-          a: "倒立缩小的实像",
-          wrong: ["倒立缩小的实像", "实像"],
-        }),
-    });
-    expect(
-      (await planLesson(R.P4, ctxFor(bad.fetchImpl))).tryIt?.kind,
-    ).not.toBe("choice");
+  it("v2：不再另调模型出选择题（问由解题模型写好，没写够程序挖空）", async () => {
+    const { fetchImpl, calls } = fakeModels("P4");
+    const plan = await planLesson(R.P4, ctxFor(fetchImpl));
+    expect(calls.some((c) => c.kind === "choice")).toBe(false);
+    expect(plan.tryIt?.kind).not.toBe("choice");
   });
 
   it("免费模型卡住、同一行连着写：流式读到一半就停，用 glm-4.6v 的", async () => {
@@ -775,5 +764,196 @@ describe("POST /api/lesson", () => {
     expect(
       (await (await s.call({ op: "report", invite: other })).json()).report,
     ).toBeNull();
+  });
+
+  // ─────────── v2 ───────────
+
+  const planM2 = async (s: ReturnType<typeof setup>) =>
+    (await sse(await s.call({ op: "plan", invite: me, problem: R.M2 }))).at(-1)
+      .lesson as LessonDoc;
+
+  it("v2 备课：存成 v2；老脚本格式也补上读题的条件和 1–3 个老师问你", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    expect(doc.v).toBe(2);
+    expect(doc.script.read.length).toBeGreaterThan(0);
+    const asks = doc.script.steps.flatMap((st) =>
+      st.beats.filter((b) => b.ask),
+    );
+    expect(asks.length).toBeGreaterThanOrEqual(1);
+    expect(asks.length).toBeLessThanOrEqual(3);
+  });
+
+  it("v2 你问：回答写明第几步（说了第几步 > 模型的「步」 > 当前步），记进提问记录", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    const ask = async (extra: Record<string, unknown>) =>
+      (
+        await s.call({
+          op: "ask",
+          invite: me,
+          lesson: doc.id,
+          step: 2,
+          question: "CD 为什么要用面积求",
+          ...extra,
+        })
+      ).json();
+    // 关键词认不出 → 模型说「步：2」
+    const r1 = await ask({});
+    expect(r1.answer.say[0]).toBe("CD 是斜边上的高。");
+    expect(r1.step).toBe(2);
+    // 圈了第 1 步（浏览器认出的）优先
+    const r2 = await ask({ guess: 1, guessHow: "circle" });
+    expect(r2).toMatchObject({ step: 1, how: "circle" });
+    // 说了「第一步」：服务端认出，不看模型
+    const r3 = await ask({ question: "第一步CD怎么来的" });
+    expect(r3).toMatchObject({ step: 1, how: "mention" });
+    const prompt = s.models.calls.at(-1)!.prompt;
+    expect(prompt).toContain("程序猜是第 1 步");
+    const list = await (await s.call({ op: "asks", invite: me })).json();
+    expect(list.asks).toHaveLength(3);
+    expect(list.asks[0]).toMatchObject({
+      kind: "you",
+      lesson: doc.id,
+      step: 1,
+    });
+    // 标「还没懂」
+    const marked = await (
+      await s.call({
+        op: "asks",
+        invite: me,
+        mark: { id: list.asks[0].id, understood: false },
+      })
+    ).json();
+    expect(marked.asks[0].understood).toBe(false);
+    // 别人看不到
+    expect(
+      (await (await s.call({ op: "asks", invite: other })).json()).asks,
+    ).toEqual([]);
+  });
+
+  it("v2 判答：规则判对、错候选判错都不调模型；判不了才调；手写先认字", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    // 手工放一个问和错候选进去（固定输入，不依赖挖空的结果）
+    doc.script.steps[2].beats.unshift({
+      say: "CD 等于多少？",
+      write: [],
+      marks: [],
+      ask: {
+        q: "CD 等于多少？",
+        a: "4.8",
+        alts: ["24/5"],
+        hint: "先算 ½ × 10",
+      },
+    });
+    doc.script.pitfalls = [
+      { name: "丢 ½", wrong: "2.4", rule: "三角形面积 = ½ × 底 × 高" },
+    ];
+    s.store.data.set(`lesson:${doc.id}`, doc);
+    const judge = async (extra: Record<string, unknown>) =>
+      (
+        await s.call({
+          op: "judge",
+          invite: me,
+          lesson: doc.id,
+          step: 3,
+          q: "CD 等于多少？",
+          ...extra,
+        })
+      ).json();
+    const before = s.models.calls.length;
+    expect(await judge({ input: "24/5" })).toMatchObject({ ok: true });
+    expect(await judge({ input: "CD=4.8" })).toMatchObject({ ok: true });
+    const wrong = await judge({ input: "2.4" });
+    expect(wrong).toMatchObject({ ok: false, how: "pitfall" });
+    expect(wrong.pitfall.name).toBe("丢 ½");
+    expect(await judge({ input: "不会" })).toMatchObject({
+      ok: false,
+      how: "giveup",
+    });
+    expect(s.models.calls.length).toBe(before);
+    // 规则判不了（文字回答）：调 glm-4.5-air
+    expect(await judge({ input: "四点八厘米左右吧" })).toMatchObject({
+      how: expect.stringMatching(/value|model/),
+    });
+    // 手写：先看图认字再判
+    const hand = await judge({ image: "data:image/png;base64,AAAA" });
+    expect(hand).toMatchObject({ ok: true, text: "CD = 4.8" });
+    expect(s.models.calls.at(-1)!.kind).toBe("hand");
+    // 认不出
+    const s2 = setup("M2", { hand: () => "认不出" });
+    const d2 = await planM2(s2);
+    s2.store.data.set(`lesson:${d2.id}`, doc);
+    const un = await (
+      await s2.call({
+        op: "judge",
+        invite: me,
+        lesson: d2.id,
+        step: 3,
+        q: "CD 等于多少？",
+        image: "data:image/png;base64,AAAA",
+      })
+    ).json();
+    expect(un).toMatchObject({ ok: null, how: "unreadable" });
+  });
+
+  it("v2 看手写每天 100 次：第 101 次 429，不调模型", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    s.store.data.set(`quota:hand:xiaoming:${cnDate()}`, 100);
+    const before = s.models.calls.length;
+    const r = await s.call({
+      op: "judge",
+      invite: me,
+      lesson: doc.id,
+      step: 0,
+      q: "x",
+      image: "data:image/png;base64,AAAA",
+    });
+    expect([404, 429]).toContain(r.status);
+    expect(s.models.calls.length).toBe(before);
+  });
+
+  it("v2 设置：合并保存；字段名、大小有限制", async () => {
+    const s = setup();
+    await s.call({
+      op: "prefs",
+      invite: me,
+      set: { name: "小明", speed: 1.2 },
+    });
+    const r = await (
+      await s.call({ op: "prefs", invite: me, set: { layout: "margin" } })
+    ).json();
+    expect(r.prefs).toEqual({ name: "小明", speed: 1.2, layout: "margin" });
+    expect(
+      (await s.call({ op: "prefs", invite: me, set: { "bad key": 1 } })).status,
+    ).toBe(400);
+    expect(
+      (await (await s.call({ op: "prefs", invite: other })).json()).prefs,
+    ).toEqual({});
+  });
+
+  it("v2 删除全部：要写明「删除全部」；删完题、提问、设置都没了，别人的不动", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    await s.call({ op: "prefs", invite: me, set: { name: "小明" } });
+    await s.call({ op: "prefs", invite: other, set: { name: "小红" } });
+    expect((await s.call({ op: "wipe", invite: me })).status).toBe(400);
+    expect(
+      (await s.call({ op: "wipe", invite: me, confirm: "删除全部" })).status,
+    ).toBe(200);
+    expect((await s.call({ op: "get", invite: me, id: doc.id })).status).toBe(
+      404,
+    );
+    expect(
+      (await (await s.call({ op: "list", invite: me })).json()).lessons,
+    ).toEqual([]);
+    expect(
+      (await (await s.call({ op: "prefs", invite: me })).json()).prefs,
+    ).toEqual({});
+    expect(
+      (await (await s.call({ op: "prefs", invite: other })).json()).prefs,
+    ).toEqual({ name: "小红" });
   });
 });

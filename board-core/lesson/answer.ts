@@ -38,6 +38,10 @@ export const parseAnswer = (
     if (!line) {
       continue;
     }
+    // v2：第一行「步：2」（问的是第几步，服务端另外解析）
+    if (/^\s*(?:\*\*)?\s*步\s*(?:\*\*)?\s*[：:]/.test(line)) {
+      continue;
+    }
     const m = TAG.exec(line);
     if (!m) {
       loose.push(line.replace(/^[-*·]\s*/, ""));

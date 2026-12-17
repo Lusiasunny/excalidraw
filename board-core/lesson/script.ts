@@ -10,8 +10,16 @@
  * 某一问没写答案（7）。
  */
 
-export type MarkAct = "圈" | "荧光" | "箭头" | "直角" | "注";
-export const MARK_ACTS: MarkAct[] = ["圈", "荧光", "箭头", "直角", "注"];
+export type MarkAct = "圈" | "荧光" | "箭头" | "直角" | "注" | "描" | "长";
+export const MARK_ACTS: MarkAct[] = [
+  "圈",
+  "荧光",
+  "箭头",
+  "直角",
+  "注",
+  "描",
+  "长",
+];
 
 export interface Mark {
   act: MarkAct;
@@ -22,16 +30,55 @@ export interface Mark {
   from: "model" | "auto";
 }
 
+/** v2「问：问题 ｜ 答案 ｜ 同义词 ｜ 提示 ｜ 更小的一问」：老师停下来问学生 */
+export interface Ask {
+  q: string;
+  a: string;
+  /** 也算对的写法（同义词、等值的另一种写法） */
+  alts: string[];
+  /** 第一次答错时的提示：只指方向，不含答案 */
+  hint: string;
+  /** 第二次答错时拆成的更小的一问（可以没有） */
+  smaller?: string;
+}
+
+/** v2「键：名字 ｜ 一句话」：关键卡（方法、知识点） */
+export interface KeyCard {
+  t: string;
+  d: string;
+}
+
+/** v2「读：题干的一段 ｜ 图上标什么」 */
+export interface ReadLine {
+  text: string;
+  marks: Mark[];
+  /** 老师用自己的话说这个条件（没写就把这段字读出来） */
+  say?: string;
+}
+
+/** v2「错候选：错的名字 ｜ 错的答案 ｜ 正确的规则」：学生答成这个，就知道错在哪 */
+export interface Pitfall {
+  name: string;
+  wrong: string;
+  rule: string;
+}
+
 export interface Beat {
   say: string;
-  /** 板书行；$...$ 里是公式（LaTeX，化学方程式是 \ce{...}） */
+  /** 板书行：v2 是手写的写法（½、√( )、x²）；v1 的老脚本里 $...$ 是 LaTeX */
   write: string[];
   marks: Mark[];
+  /** v2：这一拍是老师问你（停下来等回答） */
+  ask?: Ask;
+  /** v2：这一拍出一张关键卡 */
+  key?: KeyCard;
 }
 
 export interface Step {
   title: string;
   beats: Beat[];
+  /** v2「词：」：认步骤用的关键词 */
+  words?: string[];
 }
 
 export interface Script {
@@ -41,6 +88,12 @@ export interface Script {
   steps: Step[];
   /** 「试：问题｜正确答案｜错误答案｜错误答案」；错误答案可以没有 */
   tries: { q: string; a: string; wrong: string[] }[];
+  /** v2：读题的条件（老脚本是空的） */
+  read: ReadLine[];
+  /** v2：读完题问「要求什么」 */
+  readAsk: Ask | null;
+  /** v2：错候选 */
+  pitfalls: Pitfall[];
   /** 看不懂的行 */
   junk: string[];
   /** 写了第二遍（只取了第一遍） */
@@ -143,7 +196,7 @@ export const splitSay = (s: string, max = SAY_MAX): string[] => {
 
 const cleanSay = (s: string) =>
   s
-    .replace(/^(老师|教师|我)\s*[：:]\s*/, "")
+    .replace(/^(老师|教师|我)?\s*(说|讲)?\s*[：:]\s*/, "")
     .replace(/^["“”]+|["“”]+$/g, "")
     .trim();
 
@@ -172,7 +225,7 @@ export const stripThink = (text: string) =>
     .replace(/^```\w*$/gm, "");
 
 const TAG =
-  /^(答案\s*(?:[（(]\s*\d+\s*[)）]|\d+)?|易错(?:点)?|第\s*\d+\s*步|说|写|标|试)\s*[：:]\s*(.*)$/;
+  /^(答案\s*(?:[（(]\s*\d+\s*[)）]|\d+)?|易错(?:点)?|错候选|第\s*\d+\s*步|读问|读|词|问|键|说|写|标|试)\s*[：:]\s*(.*)$/;
 
 /**
  * 一个回答里写了几遍时，拆成几份：讲完步骤又出现「答案（1）」，或者第二次出现「第1步」。
@@ -182,7 +235,12 @@ const TAG =
 export const parseScript = (text: string): Script => {
   const lines: string[] = [];
   for (const raw0 of stripThink(text).split(/\r?\n/)) {
-    // 「第2步：标题 说：……」「说：…… 写：……」拆开
+    // 「第2步：标题 说：……」「说：…… 写：……」拆开；v2 用 ｜ 分段的行（读、问、键……）不拆，
+    // 里面常有「老师说：……」（12-17 实测 M2 每行读都被拆开，只剩最后一条）
+    if (/^\s*[-*•>]?\s*(读问?|问|键|错候选|词|答案)/.test(raw0)) {
+      lines.push(raw0);
+      continue;
+    }
     for (const part of raw0.split(/(?=(?:说|写|标)\s*[：:])/)) {
       lines.push(part);
     }
@@ -194,7 +252,9 @@ export const parseScript = (text: string): Script => {
     const t = raw.trim().replace(/^[-*•>]\s*/, "");
     const isAns1 = /^答案\s*(?:[（(]\s*1\s*[)）]|1)?\s*[：:]/.test(t);
     const isStep1 = /^第\s*1\s*步/.test(t);
-    if ((isAns1 && sawStep) || (isStep1 && sawStep1)) {
+    // v2：讲完步骤又出现「读：」，是第二遍的开头
+    const isRead = /^读问?\s*[：:]/.test(t);
+    if ((isAns1 && sawStep) || (isStep1 && sawStep1) || (isRead && sawStep)) {
       drafts.push([]);
       sawStep = false;
       sawStep1 = false;
@@ -218,6 +278,13 @@ export const parseScript = (text: string): Script => {
     if (!pick.tries.length) {
       pick.tries = other.tries;
     }
+    if (!pick.read.length) {
+      pick.read = other.read;
+    }
+    pick.readAsk ??= other.readAsk;
+    if (!pick.pitfalls.length) {
+      pick.pitfalls = other.pitfalls;
+    }
   }
   pick.junk = parsed.flatMap((x) => x.junk);
   pick.redraft = parsed.length > 1;
@@ -231,6 +298,9 @@ const parseOne = (lines: string[]): Script => {
     pitfall: "",
     steps: [],
     tries: [],
+    read: [],
+    readAsk: null,
+    pitfalls: [],
     junk: [],
     redraft: false,
     repeated: 0,
@@ -244,7 +314,7 @@ const parseOne = (lines: string[]): Script => {
       .replace(/^\*\*(.+?)\*\*/, "$1");
     // 「标：标：圈 D」
     line = line.replace(
-      /^(说|写|标|试|易错)\s*[：:]\s*(?:\1\s*[：:]\s*)+/,
+      /^(说|写|标|试|易错|问|读|键|词)\s*[：:]\s*(?:\1\s*[：:]\s*)+/,
       "$1：",
     );
     if (!line) {
@@ -267,9 +337,54 @@ const parseOne = (lines: string[]): Script => {
       }
     } else if (tag.startsWith("易错")) {
       s.pitfall ||= val;
+    } else if (tag === "错候选") {
+      const [name, wrong, rule] = splitBars(val);
+      if (name && wrong) {
+        s.pitfalls.push({ name, wrong, rule: rule ?? "" });
+      }
+    } else if (tag === "读") {
+      const [text, marks, say] = splitBars(val);
+      if (text) {
+        s.read.push({
+          text,
+          marks: marks ? parseMarks(marks, 6) : [],
+          say:
+            say && !/自己的话|这个条件（/.test(say) ? cleanSay(say) : undefined,
+        });
+      }
+    } else if (tag === "读问") {
+      s.readAsk ||= parseAsk(val);
     } else if (tag.startsWith("第")) {
       step = { title: PLACEHOLDER.test(val) ? "" : val, beats: [] };
       s.steps.push(step);
+      beat = null;
+    } else if (tag === "词") {
+      if (step) {
+        step.words = splitWords(val);
+      }
+    } else if (tag === "问" || tag === "键") {
+      if (!step) {
+        step = { title: "", beats: [] };
+        s.steps.push(step);
+      }
+      if (tag === "问") {
+        const ask = parseAsk(val);
+        if (ask) {
+          step.beats.push({ say: ask.q, write: [], marks: [], ask });
+        }
+      } else {
+        const [t, d] = splitBars(val);
+        if (t) {
+          const key = { t, d: d ?? "" };
+          step.beats.push({
+            say: d ? `记住：${t}。${d}` : `记住：${t}。`,
+            write: [],
+            marks: [],
+            key,
+          });
+        }
+      }
+      // 问、键之后的「写」另起一拍（答对了老师才写）
       beat = null;
     } else if (tag === "说") {
       if (!step) {
@@ -327,6 +442,56 @@ const parseOne = (lines: string[]): Script => {
   return s;
 };
 
+/** 「a ｜ b ｜ c」拆开（全角、半角竖线都认），去掉每段开头照抄的「答案：」「提示：」 */
+export const splitBars = (val: string): string[] =>
+  val
+    .split(/\s*[｜|]\s*/)
+    .map((x) =>
+      x
+        .replace(
+          /^(问题|答案|正确答案|同义词|也算对|提示|更小的一问|小问|名字|错的答案|错误答案|规则|正确的规则|说明)\s*[：:]\s*/,
+          "",
+        )
+        .trim(),
+    );
+
+const splitWords = (val: string) =>
+  [
+    ...new Set(
+      val
+        .split(/[,，、；;\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 16);
+
+/** 「问：」「读问：」一行 → Ask；第 3 段像一句话（有问号、没有逗号又很长）时当提示 */
+export const parseAsk = (val: string): Ask | null => {
+  const f = splitBars(val);
+  const q = f[0];
+  const a = f[1];
+  if (!q || !a) {
+    return null;
+  }
+  let altsRaw = f[2] ?? "";
+  let hint = f[3] ?? "";
+  let smaller = f[4] || undefined;
+  const sentence = (x: string) =>
+    /[？?。]/.test(x) || (x.length > 14 && !/[,，、]/.test(x));
+  if (altsRaw && sentence(altsRaw)) {
+    smaller = hint || smaller;
+    hint = altsRaw;
+    altsRaw = "";
+  }
+  return {
+    q,
+    a,
+    alts: splitWords(altsRaw).filter((x) => x !== a),
+    hint,
+    smaller,
+  };
+};
+
 /** 开头的称呼和口头语（「同学们，」「好，」「首先，」），当不了标题 */
 const FILLER =
   /^\s*(?:老师同学们|各位同学|同学们|同学|大家好|大家|好的|好|那么|首先|然后|接下来|下面|来|嗯|OK|ok)\s*[，,、！!：:]\s*/;
@@ -377,15 +542,40 @@ export const sayTitle = (raw: string) => {
  * 「标：」一行 → 标注。一行里可能有几个名字或几个动作（录下的脚本里常见）：「圈 A、B」「箭头 OA，箭头 OB」
  * 「圈 蜡烛 凸透镜」「圈D(1,-4)」「箭头 OA（阻力臂）」「箭头 导管→试管」（只取箭头起点）。每行最多两个。
  */
-export const parseMarks = (val: string): Mark[] => {
+export const parseMarks = (val: string, max = 2): Mark[] => {
   const out: Mark[] = [];
-  const chunks = val.split(/[，,；;。]\s*(?=(?:圈|荧光|箭头|直角|注)\s*\S)/);
+  const chunks = val.split(
+    /[，,；;。]\s*(?=(?:圈|荧光|箭头|直角|注|描|长)\s*\S)/,
+  );
   for (const c of chunks) {
-    const m = /^\s*(圈|荧光|箭头|直角|注)\s*(.*)$/.exec(c);
+    const m = /^\s*(圈|荧光|箭头|直角|注|描|长)\s*(.*)$/.exec(c);
     if (!m || !m[2].trim()) {
       continue;
     }
     const act = m[1] as MarkAct;
+    const rest = m[2].trim();
+    // v2 读题的写法（和图程序一样）：「长 A C 6」「描 C D」「直角 C」「直角 C A B」（顶点在前）
+    if (act === "长") {
+      const lm = /^([A-Z][0-9'′]*)\s*([A-Z][0-9'′]*)\s*[=＝]?\s*(.+)$/.exec(
+        rest,
+      );
+      if (lm) {
+        out.push({ act, on: lm[1] + lm[2], text: lm[3].trim(), from: "model" });
+      }
+      continue;
+    }
+    if (act === "描") {
+      const dm = /^([A-Z][0-9'′]*)\s*([A-Z][0-9'′]*)$/.exec(rest);
+      out.push({ act, on: dm ? dm[1] + dm[2] : rest, from: "model" });
+      continue;
+    }
+    if (act === "直角") {
+      const r3 = /^([A-Z])\s+([A-Z])\s+([A-Z])$/.exec(rest);
+      if (r3) {
+        out.push({ act, on: `∠${r3[2]}${r3[1]}${r3[3]}`, from: "model" });
+        continue;
+      }
+    }
     if (act === "注") {
       const n = /^(\S+?)(?:[\s，,；;]+(.*))?$/.exec(m[2].trim())!;
       out.push({
@@ -405,7 +595,7 @@ export const parseMarks = (val: string): Mark[] => {
       out.push({ act, on, from: "model" });
     }
   }
-  return out.slice(0, 2);
+  return out.slice(0, max);
 };
 
 /** 一行里的第一个标注（打断提问的回答用） */
@@ -428,6 +618,7 @@ export const mergeSteps = (steps: Step[], max: number): Step[] => {
     out.splice(best, 2, {
       title: out[best].title,
       beats: [...out[best].beats, ...out[best + 1].beats],
+      words: [...(out[best].words ?? []), ...(out[best + 1].words ?? [])],
     });
   }
   return out;

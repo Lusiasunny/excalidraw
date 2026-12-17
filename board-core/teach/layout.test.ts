@@ -165,3 +165,35 @@ describe("图放到板上", () => {
     expect(prims[0].kind === "path" && prims[0].pen.color).toBe("#862e9c");
   });
 });
+
+describe("v2 标注：描、长、直角", () => {
+  const seg = {
+    kind: "segment" as const,
+    a: [0, 0] as [number, number],
+    b: [0, 100] as [number, number],
+  };
+  it("描：沿线段画红色粗线", () => {
+    const p = markPrims({ act: "描", on: "CD", from: "model" }, seg);
+    expect(p).toHaveLength(1);
+    expect(p[0].kind === "path" && p[0].pen.color).toBe("#E2607A");
+    expect(p[0].kind === "path" && p[0].pen.width).toBe(3);
+  });
+  it("长：数写在线段远离图中心的一侧，板书色", () => {
+    const p = markPrims(
+      { act: "长", on: "AC", text: "6", from: "model" },
+      seg,
+      undefined,
+      [50, 50],
+    );
+    expect(p[0].kind).toBe("text");
+    if (p[0].kind === "text") {
+      expect(p[0].text).toBe("6");
+      expect(p[0].at[0]).toBeLessThan(0);
+      expect(p[0].color).toBe("#13173A");
+    }
+  });
+  it("长：没写数退回圈", () => {
+    const p = markPrims({ act: "长", on: "AC", from: "model" }, seg);
+    expect(p[0].kind).toBe("path");
+  });
+});

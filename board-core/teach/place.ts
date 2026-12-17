@@ -78,12 +78,15 @@ export const placeFigure = (
   return { prims, anchors, w: fig.w * s, h: fig.h * s, scale: s };
 };
 
+/** v2 的颜色（v2 文档第 8 节）：板书字 #13173A、红 #E2607A、蓝 #4F7FE0；读题标的长度、直角用板书色 */
 export const MARK_COLORS = {
-  ring: "#e03131",
-  glow: "#ffd43b",
-  arrow: "#f08c00",
-  note: "#e03131",
-  answer: "#862e9c",
+  ring: "#E2607A",
+  glow: "#FFD43B",
+  arrow: "#4F7FE0",
+  note: "#E2607A",
+  answer: "#3EA7DC",
+  ink: "#13173A",
+  trace: "#E2607A",
 };
 
 let seq = 0;
@@ -92,7 +95,13 @@ let seq = 0;
  * 一个标注的形状（场景坐标）。color 不给就按动作的固定颜色；回答提问时传紫色。
  * 锚点对不上动作时（例如「直角」标在点上）退回到圈。
  */
-export const markPrims = (m: Mark, a: Anchor, color?: string): Prim[] => {
+export const markPrims = (
+  m: Mark,
+  a: Anchor,
+  color?: string,
+  /** 图的中心：「长」写在线段远离中心的那一侧 */
+  center?: P,
+): Prim[] => {
   const id = (k: string) => `mk_${++seq}_${k}`;
   const base = { step: 0, reveal: "draw" as const, group: 0 };
   const hand = (pts: P[], c: string, width = 2.4): Prim => ({
@@ -141,7 +150,7 @@ export const markPrims = (m: Mark, a: Anchor, color?: string): Prim[] => {
         id: id("g"),
         kind: "path",
         pts,
-        pen: { color: c, width: 12, rough: 0, opacity: color ? 35 : 55 },
+        pen: { color: c, width: 14, rough: 0, opacity: color ? 35 : 45 },
       });
       if (a.kind === "segment") {
         return [glow([a.a, a.b])];
@@ -202,14 +211,67 @@ export const markPrims = (m: Mark, a: Anchor, color?: string): Prim[] => {
       if (a.kind !== "angle") {
         return ringAround();
       }
-      const c = color ?? MARK_COLORS.ring;
+      // 直角符号是图的一部分：板书色、细线（原型 08 页）
+      const c = color ?? MARK_COLORS.ink;
       return [
         {
           ...base,
           id: id("r"),
           kind: "path",
           pts: rightMark(a.at, a.a, a.b, 13),
-          pen: { color: c, width: 2.2, rough: 0 },
+          pen: { color: c, width: 1.8, rough: 0 },
+        },
+      ];
+    }
+    case "描": {
+      // 描红：沿线段（或折线）再画一遍，红色加粗（原型 08 页 CD 描红）
+      const c = color ?? MARK_COLORS.trace;
+      const line = (pts: P[]): Prim => ({
+        ...base,
+        id: id("d"),
+        kind: "path",
+        pts,
+        pen: { color: c, width: 3, rough: 0 },
+      });
+      if (a.kind === "segment") {
+        return [line([a.a, a.b])];
+      }
+      if (a.kind === "path") {
+        return a.parts.filter((part) => part.length >= 2).map(line);
+      }
+      if (a.kind === "circle") {
+        return [line(circlePts(a.at, a.r, 48))];
+      }
+      return ringAround();
+    }
+    case "长": {
+      // 标长度：在线段外侧写数（AC 边写 6），板书色
+      const text = (m.text ?? "").slice(0, 10);
+      if (a.kind !== "segment" || !text) {
+        return text
+          ? markPrims({ ...m, act: "注" }, a, color, center)
+          : ringAround();
+      }
+      const mid: P = [(a.a[0] + a.b[0]) / 2, (a.a[1] + a.b[1]) / 2];
+      const d = unit(sub(a.b, a.a));
+      // 法向朝外：两个方向里离图中心远的那个（不知道中心时写在下面 / 左边）
+      const n: P = [-d[1], d[0]];
+      const away = center
+        ? (mid[0] - center[0]) * n[0] + (mid[1] - center[1]) * n[1]
+        : n[1] !== 0
+        ? n[1]
+        : -n[0];
+      const side = away >= 0 ? 1 : -1;
+      return [
+        {
+          ...base,
+          id: id("l"),
+          kind: "text",
+          at: add(mid, mul(n, 18 * side)),
+          text,
+          size: 19,
+          color: color ?? MARK_COLORS.ink,
+          anchor: "c",
         },
       ];
     }

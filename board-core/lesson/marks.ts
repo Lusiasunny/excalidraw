@@ -492,3 +492,65 @@ export const attachMarks = (script: Script, fig: BuiltFigure | null) => {
   }
   return lost;
 };
+
+/** 「直角 C」只写了顶点：找顶点是 C 的那个角（∠ACB）；有好几个时挑最接近 90° 的 */
+const angleAt = (v: string, anchors: Record<string, Anchor>): string | null => {
+  let best: string | null = null;
+  let bestErr = Infinity;
+  for (const [k, a] of Object.entries(anchors)) {
+    if (a.kind !== "angle") {
+      continue;
+    }
+    const m = /^∠([A-Z][0-9'′]*)([A-Z][0-9'′]*)([A-Z][0-9'′]*)$/.exec(k);
+    if (!m || m[2] !== v) {
+      continue;
+    }
+    const ux = a.a[0] - a.at[0];
+    const uy = a.a[1] - a.at[1];
+    const wx = a.b[0] - a.at[0];
+    const wy = a.b[1] - a.at[1];
+    const cos =
+      (ux * wx + uy * wy) / (Math.hypot(ux, uy) * Math.hypot(wx, wy) || 1);
+    const err = Math.abs(cos);
+    if (err < bestErr) {
+      bestErr = err;
+      best = k;
+    }
+  }
+  return best;
+};
+
+/**
+ * v2 读题：每一条条件的标注对上图上的名字（「长 A C 6」→ 线段 AC，「直角 C」→ ∠ACB）。
+ * 模型没写或对不上：按这条条件的字自动标（最多 2 个）。返回对不上的名字。
+ */
+export const attachReadMarks = (script: Script, fig: BuiltFigure | null) => {
+  const lost: string[] = [];
+  const anchors = fig?.anchors ?? {};
+  for (const r of script.read ?? []) {
+    const out: Mark[] = [];
+    for (const m of r.marks) {
+      let on: string | null = null;
+      if (m.act === "直角" && /^[A-Z][0-9'′]*$/.test(m.on)) {
+        on = angleAt(m.on, anchors);
+      }
+      on = on ?? resolveName(m.on, anchors);
+      if (!on) {
+        lost.push(m.on);
+        continue;
+      }
+      if (out.some((x) => anchors[x.on] === anchors[on!] && x.act === m.act)) {
+        continue;
+      }
+      const act =
+        m.act === "长" || m.act === "描"
+          ? m.act
+          : fixAct(m.act, on, anchors[on]);
+      out.push({ ...m, act, on, from: "model" });
+    }
+    r.marks = out.length
+      ? out.slice(0, 3)
+      : autoMarks(r.text, anchors).slice(0, 2);
+  }
+  return lost;
+};

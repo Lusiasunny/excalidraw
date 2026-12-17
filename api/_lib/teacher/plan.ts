@@ -8,7 +8,8 @@
  *    它失败了、或开始 50 秒还没好，才用免费模型通过验算的那份。流式读，模型卡住（同一段连着重复）就停。
  *    只缺几问的答案就追问那几问；算错、配平错就把错误发回去重写一次；两份都不能讲就报错，不拿乱的去讲。
  * 3. 图程序过内核检查，不过就把错误和改法发回去改一次；还不过就退回到用照片。
- * 4. 标注由程序按脚本定；你来试：有数值的挖空，没有数值的另调一次快模型出选择题（程序检查选项）。
+ * 4. 标注由程序按脚本定。v2：读题的条件标注对上图上的名字；「老师问你」由解题模型写好（答案过验算），
+ *    没写够时程序挖空兜底，不再另调模型出选择题。
  */
 
 import { buildFigure, measure } from "../../../board-core/figure/index.js";
@@ -22,7 +23,11 @@ import {
 } from "../../../board-core/lesson/figcheck.js";
 import { planFigure } from "../../../board-core/lesson/figrules.js";
 import { parseModelJson } from "../../../board-core/lesson/json.js";
-import { attachMarks } from "../../../board-core/lesson/marks.js";
+import { finishScript } from "../../../board-core/lesson/lesson2.js";
+import {
+  attachMarks,
+  attachReadMarks,
+} from "../../../board-core/lesson/marks.js";
 import {
   countParts,
   parseScript,
@@ -30,7 +35,7 @@ import {
   repeatCount,
   stripThink,
 } from "../../../board-core/lesson/script.js";
-import { choiceTryIt, makeTryIt } from "../../../board-core/lesson/tryit.js";
+import { makeTryIt } from "../../../board-core/lesson/tryit.js";
 import {
   fixRequest,
   missingRequest,
@@ -41,7 +46,6 @@ import { nearlyEqual } from "../../../board-core/figure/expr.js";
 
 import { callModels, hedged, MODELS, ModelError } from "./models.js";
 import {
-  choicePrompt,
   DEFAULT_MARK_NAMES,
   figureFixPrompt,
   mathFigurePrompt,
@@ -51,6 +55,7 @@ import {
 } from "./prompts.js";
 
 import type { BuiltFigure } from "../../../board-core/figure/types.js";
+import type { PhotoBox } from "../../../board-core/lesson/doc.js";
 import type { FigurePlan } from "../../../board-core/lesson/figrules.js";
 import type {
   LessonFigure,
@@ -58,7 +63,6 @@ import type {
   PlanEvent,
 } from "../../../board-core/lesson/doc.js";
 import type { Script } from "../../../board-core/lesson/script.js";
-import type { TryIt } from "../../../board-core/lesson/tryit.js";
 import type { Issue } from "../../../board-core/lesson/verify.js";
 import type { Fetch, ModelEndpoint, ModelSpec, Msg } from "./models.js";
 import type { Recognized } from "./prompts.js";
@@ -123,7 +127,102 @@ const toRecognized = (v: Partial<Recognized>): Recognized => {
             : [],
         }
       : null,
+    ...extrasOf(v),
   };
+};
+
+/** 照片上的一块 [左, 上, 右, 下]（千分比）；不像就丢掉 */
+const boxOf = (b: unknown): PhotoBox | undefined => {
+  if (!Array.isArray(b) || b.length !== 4) {
+    return undefined;
+  }
+  const n = b.map(Number);
+  if (n.some((x) => !Number.isFinite(x) || x < 0 || x > 1000)) {
+    return undefined;
+  }
+  if (n[2] <= n[0] || n[3] <= n[1]) {
+    return undefined;
+  }
+  return n as PhotoBox;
+};
+
+const str = (x: unknown, max: number) =>
+  typeof x === "string" || typeof x === "number"
+    ? String(x).trim().slice(0, max)
+    : "";
+
+/** v2 识题多认的几样（年级、作答、拿不准的字、几道题、看不清、不是数理化），格式不对的项丢掉 */
+const extrasOf = (v: Partial<Recognized>): Partial<Recognized> => {
+  const out: Partial<Recognized> = {};
+  const raw = v as Record<string, unknown>;
+  const grade = str(raw.grade, 10);
+  if (grade) {
+    out.grade = grade;
+  }
+  if (Array.isArray(raw.work)) {
+    const work = raw.work
+      .map((w) =>
+        typeof w === "string"
+          ? { text: w.trim().slice(0, 200) }
+          : {
+              text: str((w as { text?: unknown })?.text, 200),
+              box: boxOf((w as { box?: unknown })?.box),
+            },
+      )
+      .filter((w) => w.text)
+      .slice(0, 20);
+    if (work.length) {
+      out.work = work;
+    }
+  }
+  if (Array.isArray(raw.unsure)) {
+    const unsure = raw.unsure
+      .map((u) => {
+        const o = (u ?? {}) as Record<string, unknown>;
+        return {
+          text: str(o.text, 20),
+          cands: Array.isArray(o.cands)
+            ? o.cands
+                .map((c) => str(c, 20))
+                .filter(Boolean)
+                .slice(0, 3)
+            : [],
+          why: str(o.why, 60) || undefined,
+        };
+      })
+      .filter((u) => u.text)
+      .slice(0, 6);
+    if (unsure.length) {
+      out.unsure = unsure;
+    }
+  }
+  if (Array.isArray(raw.problems) && raw.problems.length > 1) {
+    const problems = raw.problems
+      .map((p, i) => {
+        const o = (p ?? {}) as Record<string, unknown>;
+        return {
+          no: str(o.no, 8) || String(i + 1),
+          brief: str(o.brief, 60),
+          box: boxOf(o.box),
+        };
+      })
+      .filter((p) => p.brief)
+      .slice(0, 8);
+    if (problems.length > 1) {
+      out.problems = problems;
+    }
+  }
+  if (Array.isArray(raw.unclear)) {
+    const unclear = raw.unclear.map((u) => str(u, 60)).filter(Boolean);
+    if (unclear.length) {
+      out.unclear = unclear.slice(0, 4);
+    }
+  }
+  const other = str(raw.other, 40);
+  if (other || raw.subject === "其他") {
+    out.other = other || "不是初中数理化的题";
+  }
+  return out;
 };
 
 export const recognize = async (
@@ -544,50 +643,6 @@ const solve = async (
   return worst;
 };
 
-// ─────────────────────────── 你来试 ───────────────────────────
-
-const makeChoice = async (
-  rec: Recognized,
-  script: Script,
-  ctx: Ctx,
-  notes: string[],
-): Promise<TryIt | null> => {
-  if (ctx.deadline - Date.now() < 15_000) {
-    return null;
-  }
-  const answers = Object.entries(script.answers)
-    .map(([k, v]) => `（${k}）${v}`)
-    .join("；");
-  try {
-    const r = await callModels(
-      ctx.ep,
-      MODELS.figure(),
-      [{ role: "user", content: choicePrompt(rec, answers) }],
-      {
-        deadline: Math.min(ctx.deadline, Date.now() + 15_000),
-        timeoutMs: 12_000,
-        maxTokens: 400,
-        temperature: 0.3,
-        fetchImpl: ctx.fetchImpl,
-      },
-    );
-    const j = parseModelJson<{
-      part?: unknown;
-      q?: unknown;
-      a?: unknown;
-      wrong?: unknown;
-    }>(r.content);
-    const t = j.ok ? choiceTryIt(j.value, script) : null;
-    if (!t) {
-      notes.push("选择题没过检查，改用「先想一想」");
-    }
-    return t;
-  } catch (e) {
-    notes.push(`出选择题失败：${(e as Error).message}`);
-    return null;
-  }
-};
-
 // ─────────────────────────── 备课 ───────────────────────────
 
 /**
@@ -713,14 +768,13 @@ export const planLesson = async (
     markNames(rec, fp, ruleFig && !ruleFig.errors.length ? ruleFig : null),
   );
   timings.solve = Date.now() - t0;
+  // v2：问的答案过验算、没写够就挖空、没写读就按题干切条件、补每步的词（board-core/lesson/lesson2.ts）
+  notes.push(...finishScript(best.script, rec.text));
   await figTask;
 
-  // 没有数值可挖空的题：另调一次快模型出选择题，和数学图同时
+  // v2 的「老师问你」由备课写好（不够时上面已经挖空兜底），不再另调模型出选择题；
+  // tryIt 留给 v1.0 的旧播放器
   const baseTry = makeTryIt(best.script);
-  const choiceTask =
-    baseTry && baseTry.kind !== "number"
-      ? makeChoice(rec, best.script, ctx, notes)
-      : Promise.resolve(null);
 
   // 数学图：带着答案写
   if (fp.how === "math") {
@@ -840,7 +894,17 @@ export const planLesson = async (
         .join("、")}），改用自动标注`,
     );
   }
-  const tryIt = (await choiceTask) ?? baseTry;
+  const lostRead = attachReadMarks(best.script, fig);
+  if (lostRead.length) {
+    notes.push(
+      `读题的标注有 ${lostRead.length} 个对不上图上的名字（${[
+        ...new Set(lostRead),
+      ]
+        .slice(0, 6)
+        .join("、")}），改用自动标注`,
+    );
+  }
+  const tryIt = baseTry;
   timings.total = Date.now() - t0;
   return {
     figure,

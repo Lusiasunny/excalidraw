@@ -51,7 +51,11 @@ const fmt = (v: number) => String(Math.round(v * 1e4) / 1e4);
 
 /** 去掉 $、\ce{…}，箭头和等号统一成 ⇒；去掉 ↑↓ 和条件 */
 export const normalizeEquation = (src: string): string | null => {
-  let s = String(src).replace(/\$/g, " ");
+  // v2 不写 LaTeX：模型常用全角等号、「△」夹在两边中间（2KMnO₄ △ K₂MnO₄ + …）
+  let s = String(src)
+    .replace(/\$/g, " ")
+    .replace(/[＝═]/g, "=")
+    .replace(/([A-Za-z₀-₉\d)])\s+[△Δ]\s+(?=\d*[A-Z])/g, "$1 ⇒ ");
   // 展开 \ce{...}（可能嵌套花括号）
   for (let guard = 0; guard < 5; guard++) {
     const i = s.indexOf("\\ce{");
@@ -206,6 +210,16 @@ const speciesKey = (src: string): string | null => {
   return `${names(sides[0])}⇒${names(sides[sides.length - 1])}`;
 };
 
+/** 物理量带下标：R₁、U₂、I₁、F₁、L₂（单独一个大写字母 + 下标数字，前后不挨着字母；P₂O₅ 不算） */
+const PHYS_VAR = /(?<![A-Za-z])[RUIFLPGVW][₀-₉]+(?![A-Za-z])/;
+const FORMULA = /(?:[A-Z][a-z]?[₀-₉\d]*|\([A-Za-z₀-₉\d]+\)[₀-₉\d]*)+/g;
+const ELEMENT = /Cl|Na|Ca|Fe|Cu|Zn|Mg|Al|Mn|Ag|Ba|Hg|Si|[HOCNKSP]/g;
+/** 像化学式：至少两个元素（H₂O、CO₂、KMnO₄），或 O₂、H₂、N₂、Cl₂ 这类单质 */
+const isChemFormula = (t: string) =>
+  /^(?:O|H|N|Cl)[₂2]$/.test(t) ||
+  (t.replace(ELEMENT, "").replace(/[₀-₉\d()]/g, "") === "" &&
+    (t.match(ELEMENT) ?? []).length >= 2);
+
 /** 一行里的化学方程式（\ce{…} 或带等号/箭头的化学式） */
 export const equationsIn = (line: string): string[] => {
   const out: string[] = [];
@@ -214,11 +228,16 @@ export const equationsIn = (line: string): string[] => {
   }
   if (
     !out.length &&
-    /[A-Z][a-z]?\d*[A-Z(]?.*(=|→|->|⟶)/.test(line) &&
+    /[A-Z][a-z]?\d*[A-Z(]?.*(=|＝|═|→|->|⟶|⇌|\s[△Δ]\s)/.test(line) &&
     /\+/.test(line)
   ) {
     const plain = line.replace(/\$/g, "");
-    if (/[A-Z][a-z]?[₀-₉\d]/.test(plain) || /\b(O2|H2|CO2|H2O)\b/.test(plain)) {
+    if (
+      (/[A-Z][a-z]?[₀-₉\d]/.test(plain) || /\b(O2|H2|CO2|H2O)\b/.test(plain)) &&
+      // 物理的 R₁ + R₂、U₁ + U₂ 不是方程式（v2：物理题的串联电阻被当成没配平）
+      !PHYS_VAR.test(plain) &&
+      (plain.match(FORMULA) ?? []).some(isChemFormula)
+    ) {
       out.push(plain);
     }
   }

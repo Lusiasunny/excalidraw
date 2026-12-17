@@ -6,7 +6,10 @@
  * | teacher:lessons:<学生> | 这个学生的题目摘要（id、时间、学科、题干开头），新的在前（最多 200） |
  * | teacher:events:<学生>:<日期> | 事件（打断、提问、作答、听完），保留 30 天 |
  * | teacher:report:<学生>:<日期> | 学习报告 |
- * | teacher:quota:<用途>:<学生>:<日期> | 当天次数：备课最多 30 道，识题 60 次，提问 200 次 |
+ * | teacher:quota:<用途>:<学生>:<日期> | 当天次数：备课最多 30 道，识题 60 次，提问 200 次，看手写 100 次，判答 300 次 |
+ * | teacher:asks:<学生> | v2 提问记录（你问、老师问你），新的在前（最多 500，180 天） |
+ * | teacher:askmarks:<学生> | v2 提问记录的「懂了 / 还没懂」（记录 id → 1 / 0） |
+ * | teacher:prefs:<学生> | v2 设置（称呼、年级、声音、排版……） |
  * | teacher:students:<日期> | 当天用过的学生（夜间报告用） |
  * | teacher:revoked | 吊销的学生 id |
  *
@@ -19,7 +22,15 @@ import type { LessonSummary } from "../../../board-core/lesson/doc.js";
 export type { LessonSummary } from "../../../board-core/lesson/doc.js";
 
 /** 每个学生每天的次数上限：备课 30 道题（产品需求），识题可以重拍，提问按每道题十来次算 */
-export const DAY_QUOTA = { plan: 30, recognize: 60, ask: 200 } as const;
+export const DAY_QUOTA = {
+  plan: 30,
+  recognize: 60,
+  ask: 200,
+  /** v2 看手写（问答模式、在板上作答），12-17 定的每人每天 100 次 */
+  hand: 100,
+  /** v2 判答：规则判不了才调模型，按一道题 3 个问、30 道题再留余量 */
+  judge: 300,
+} as const;
 export type QuotaKind = keyof typeof DAY_QUOTA;
 const DAY = 86_400;
 
@@ -61,6 +72,33 @@ export interface TeacherStore {
   studentsOn(date: string): Promise<string[]>;
   saveReport(student: string, date: string, report: unknown): Promise<void>;
   getReport(student: string, date: string): Promise<unknown | null>;
+  /** v2 提问记录 */
+  addAsk(student: string, rec: AskRecord): Promise<void>;
+  listAsks(student: string, limit: number): Promise<AskRecord[]>;
+  markAsk(student: string, id: string, understood: boolean): Promise<void>;
+  getPrefs(student: string): Promise<Record<string, unknown>>;
+  setPrefs(student: string, prefs: Record<string, unknown>): Promise<void>;
+  /** 删除这个学生的全部记录（题、事件、报告、提问、设置）；次数不删 */
+  wipe(student: string): Promise<number>;
+}
+
+/** 一条提问记录：你问（kind=you）或老师问你（kind=teacher） */
+export interface AskRecord {
+  id: string;
+  t: number;
+  kind: "you" | "teacher";
+  lesson: string;
+  /** 第几步（0 = 读题） */
+  step: number;
+  q: string;
+  /** 老师的回答（你问）或标准答案（老师问你） */
+  a: string;
+  /** 老师问你：学生答的、对不对、试了几次 */
+  said?: string;
+  ok?: boolean | null;
+  tries?: number;
+  /** 学生标的：懂了 / 还没懂（listAsks 时从 askmarks 合进来） */
+  understood?: boolean;
 }
 
 const parse = (s: unknown) => {
@@ -132,6 +170,70 @@ export const redisTeacherStore: TeacherStore = {
   async getReport(student, date) {
     return parse(await redis().get(`teacher:report:${student}:${date}`));
   },
+  async addAsk(student, rec) {
+    const r = redis();
+    const key = `teacher:asks:${student}`;
+    await r.lpush(key, JSON.stringify(rec));
+    await r.ltrim(key, 0, 499);
+    await r.expire(key, 180 * DAY);
+  },
+  async listAsks(student, limit) {
+    const r = redis();
+    const [list, marks] = await Promise.all([
+      r.lrange(`teacher:asks:${student}`, 0, limit - 1),
+      r.hgetall(`teacher:askmarks:${student}`),
+    ]);
+    const m = (marks ?? {}) as Record<string, unknown>;
+    return list
+      .map(parse)
+      .filter((x): x is AskRecord => !!x && typeof x === "object")
+      .map((x) =>
+        x.id in m ? { ...x, understood: String(m[x.id]) === "1" } : x,
+      );
+  },
+  async markAsk(student, id, understood) {
+    const key = `teacher:askmarks:${student}`;
+    await redis().hset(key, { [id]: understood ? "1" : "0" });
+    await redis().expire(key, 180 * DAY);
+  },
+  async getPrefs(student) {
+    const v = parse(await redis().get(`teacher:prefs:${student}`));
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  },
+  async setPrefs(student, prefs) {
+    await redis().set(`teacher:prefs:${student}`, JSON.stringify(prefs), {
+      ex: 365 * DAY,
+    });
+  },
+  async wipe(student) {
+    const r = redis();
+    const lessons = (await r.lrange(`teacher:lessons:${student}`, 0, -1)).map(
+      parse,
+    ) as { id?: string }[];
+    const keys = [
+      ...lessons
+        .map((l) => l?.id)
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => `teacher:lesson:${id}`),
+      `teacher:lessons:${student}`,
+      `teacher:asks:${student}`,
+      `teacher:askmarks:${student}`,
+      `teacher:prefs:${student}`,
+    ];
+    for (let d = 0; d <= 91; d++) {
+      const date = cnDate(Date.now() - d * DAY * 1000);
+      keys.push(`teacher:report:${student}:${date}`);
+      if (d <= 31) {
+        keys.push(`teacher:events:${student}:${date}`);
+        await r.srem(`teacher:students:${date}`, student);
+      }
+    }
+    let n = 0;
+    for (let i = 0; i < keys.length; i += 50) {
+      n += await r.del(...keys.slice(i, i + 50));
+    }
+    return n;
+  },
 };
 
 /** 单测和本机调试用 */
@@ -179,6 +281,48 @@ export const memoryTeacherStore = (): TeacherStore & {
     },
     async getReport(s, d) {
       return data.get(`report:${s}:${d}`) ?? null;
+    },
+    async addAsk(s, rec) {
+      data.set(`asks:${s}`, [rec, ...list(`asks:${s}`)].slice(0, 500));
+    },
+    async listAsks(s, limit) {
+      const marks =
+        (data.get(`askmarks:${s}`) as Record<string, boolean>) ?? {};
+      return (list(`asks:${s}`) as AskRecord[])
+        .slice(0, limit)
+        .map((x) => (x.id in marks ? { ...x, understood: marks[x.id] } : x));
+    },
+    async markAsk(s, id, understood) {
+      data.set(`askmarks:${s}`, {
+        ...((data.get(`askmarks:${s}`) as object) ?? {}),
+        [id]: understood,
+      });
+    },
+    async getPrefs(s) {
+      return (data.get(`prefs:${s}`) as Record<string, unknown>) ?? {};
+    },
+    async setPrefs(s, p) {
+      data.set(`prefs:${s}`, p);
+    },
+    async wipe(s) {
+      let n = 0;
+      for (const sum of list(`lessons:${s}`) as LessonSummary[]) {
+        n += data.delete(`lesson:${sum.id}`) ? 1 : 0;
+      }
+      for (const k of [...data.keys()]) {
+        if (
+          k === `lessons:${s}` ||
+          k === `asks:${s}` ||
+          k === `askmarks:${s}` ||
+          k === `prefs:${s}` ||
+          k.startsWith(`events:${s}:`) ||
+          k.startsWith(`report:${s}:`)
+        ) {
+          data.delete(k);
+          n++;
+        }
+      }
+      return n;
     },
   };
 };

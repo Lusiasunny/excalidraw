@@ -44,6 +44,60 @@ const ids = problems
   .map((p) => p.id)
   .filter((id) => !only || only.split(",").includes(id));
 
+/** RECORD=文件：把每次调模型的原始输出存下来（按题号、用途、模型），给离线单测当录好的回复 */
+const RECORD = process.env.RECORD;
+const recorded2: Record<string, Record<string, string>> = {};
+const kindOf = (first: string) =>
+  first.startsWith("这是一张学生拍的")
+    ? "recognize"
+    : first.startsWith("下面是一道初中")
+    ? "figure"
+    : first.startsWith("你是初中")
+    ? "solve"
+    : "other";
+const recordingFetch = (id: string) =>
+  (async (url: string, init: RequestInit) => {
+    const res = await fetch(url, init);
+    if (!RECORD) {
+      return res;
+    }
+    const body = JSON.parse(String(init.body));
+    const c0 = body.messages[0].content;
+    const first =
+      typeof c0 === "string"
+        ? c0
+        : (c0 as { text?: string }[]).map((x) => x.text ?? "").join("");
+    const key = `${kindOf(first)}:${body.model}:${body.messages.length}`;
+    const copy = res.clone();
+    copy
+      .text()
+      .then((t) => {
+        let out = "";
+        if (t.startsWith("data:") || t.includes("\ndata:")) {
+          for (const line of t.split("\n")) {
+            if (!line.startsWith("data:") || line.includes("[DONE]")) {
+              continue;
+            }
+            try {
+              const j = JSON.parse(line.slice(5));
+              out += j.choices?.[0]?.delta?.content ?? "";
+            } catch {
+              // 半行
+            }
+          }
+        } else {
+          try {
+            out = JSON.parse(t).choices?.[0]?.message?.content ?? "";
+          } catch {
+            out = "";
+          }
+        }
+        (recorded2[id] ??= {})[key] = out;
+      })
+      .catch(() => {});
+    return res;
+  }) as unknown as typeof fetch;
+
 const run = async (id: string) => {
   const t0 = Date.now();
   const rec: Record<string, unknown> = { id };
@@ -56,7 +110,11 @@ const run = async (id: string) => {
       const url = `data:image/jpeg;base64,${fs
         .readFileSync(file)
         .toString("base64")}`;
-      const r = await recognize(url, { ep, deadline: Date.now() + 60_000 });
+      const r = await recognize(url, {
+        ep,
+        deadline: Date.now() + 60_000,
+        fetchImpl: recordingFetch(id),
+      });
       problem = r.problem;
       Object.assign(rec, {
         recognizeMs: r.ms,
@@ -68,6 +126,7 @@ const run = async (id: string) => {
     const plan = await planLesson(problem, {
       ep,
       deadline: Date.now() + 110_000,
+      fetchImpl: recordingFetch(id),
       emit: (e) =>
         events.push(
           `${((Date.now() - t0) / 1000).toFixed(1)}s ${
@@ -93,8 +152,33 @@ const run = async (id: string) => {
       }
     }
     const mh = marksHit(id, plan);
+    // v2：读题的条件、读问、老师问你（1–3 个）、关键、错候选、每步的词
+    const asks = plan.script.steps.flatMap((st) =>
+      st.beats.filter((b) => b.ask).map((b) => b.ask!),
+    );
+    const v2 = {
+      read: plan.script.read.length,
+      readMarks: plan.script.read.reduce((n, r) => n + r.marks.length, 0),
+      readAsk: !!plan.script.readAsk,
+      asks: asks.length,
+      keys: plan.script.steps.reduce(
+        (n, st) => n + st.beats.filter((b) => b.key).length,
+        0,
+      ),
+      pitfalls: plan.script.pitfalls.length,
+      words: plan.script.steps.every((st) => (st.words ?? []).length > 0),
+      latex: plan.script.steps.some((st) =>
+        st.beats.some((b) => b.write.some((w) => /\\[a-z]+|\$/.test(w))),
+      ),
+      work: problem.work?.length ?? 0,
+      unsure: problem.unsure?.length ?? 0,
+    };
+    const v2ok = v2.read > 0 && v2.asks >= 1 && v2.asks <= 3 && !v2.latex;
     Object.assign(rec, {
       ok: hits.every(Boolean),
+      v2,
+      v2ok,
+      asksList: asks.map((a) => `${a.q} → ${a.a}`),
       answerHit: `${hits.filter(Boolean).length}/${hits.length}`,
       totalMs: Date.now() - t0,
       timings: plan.timings,
@@ -141,7 +225,9 @@ const run = async (id: string) => {
       (rec.figureErrors as string[])?.length
         ? `（${(rec.figureErrors as string[]).join("；")}）`
         : ""
-    } ${rec.confidence ?? ""} ${rec.error ?? ""}`,
+    } ${rec.confidence ?? ""} ${rec.error ?? ""}${
+      rec.v2 ? ` v2 ${rec.v2ok ? "✓" : "✗"} ${JSON.stringify(rec.v2)}` : ""
+    }`,
   );
   return rec;
 };
@@ -164,7 +250,16 @@ fs.writeFileSync(
   path.join(outDir, "live.json"),
   JSON.stringify({ at: new Date().toISOString(), textOnly, results }, null, 1),
 );
+if (RECORD) {
+  await new Promise((r) => setTimeout(r, 500));
+  fs.writeFileSync(RECORD, JSON.stringify(recorded2, null, 1));
+}
 const ok = results.filter((r) => r.ok).length;
+console.log(
+  `v2 格式：${results.filter((r) => r.v2ok).length}/${
+    results.length
+  } 道有读题条件、1–3 个问、没有 LaTeX`,
+);
 const ms = results.map((r) => r.totalMs as number).sort((a, b) => a - b);
 console.log(
   `\n${ok}/${results.length} 答案全对；耗时中位 ${(
