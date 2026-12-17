@@ -626,14 +626,12 @@ const route = async (
       const names = Object.keys(anchors);
       const total = doc.script.steps.length;
       const current = Math.min(body.step, total);
-      const st = stepText(doc, current);
-      if (
-        looksOffTopic(
-          body.question,
-          `${doc.problem.text} ${st.title} ${st.text}`,
-          names,
-        )
-      ) {
+      // 跑题要和整道题比（不只当前这步）：讲完后问前面步骤的词（「液封」）不算跑题
+      const whole = Array.from({ length: total + 1 }, (_, i) => {
+        const st = stepText(doc, i);
+        return `${st.title} ${st.text}`;
+      }).join(" ");
+      if (looksOffTopic(body.question, `${doc.problem.text} ${whole}`, names)) {
         return ok({
           answer: {
             say: [OFF_TOPIC_SAY],

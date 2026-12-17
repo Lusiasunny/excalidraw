@@ -697,6 +697,20 @@ describe("POST /api/lesson", () => {
     expect(off.answer.offTopic).toBe(true);
     expect(s.models.calls.length).toBe(before);
 
+    // 讲到最后一步时问第 1 步的词，不算跑题（跑题要和整道题比）
+    const back = await (
+      await s.call({
+        op: "ask",
+        invite: me,
+        lesson: id,
+        step: 2,
+        finished: true,
+        question: "老师我想再问问勾股定理到底是一个什么样的定理呢",
+      })
+    ).json();
+    expect(back.answer.offTopic).toBeFalsy();
+    expect(s.models.calls.length).toBe(before + 1);
+
     const r = await (
       await s.call({
         op: "ask",

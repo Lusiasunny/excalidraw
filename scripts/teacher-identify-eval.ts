@@ -129,43 +129,114 @@ const loadEnv = (file: string) => {
 
 const model = async () => {
   loadEnv(path.join(os.homedir(), ".config/openlabs/model.env"));
+  if (!process.env.MODEL_BASE_URL || !process.env.MODEL_API_KEY) {
+    console.error("model.env 里没有模型地址或钥匙");
+    process.exit(1);
+  }
   const { handle } = await import("../api/lesson");
   const { memoryTeacherStore } = await import("../api/_lib/teacher/store");
+  const { signInvite } = await import("../api/_lib/teacher/invite");
+  const crypto = await import("node:crypto");
+  // 本地临时口令：只在这个进程里签、验邀请
+  const secret = crypto.randomBytes(24).toString("hex");
+  const env = {
+    VSCODE_ACCESS_KEY: secret,
+    MODEL_BASE_URL: process.env.MODEL_BASE_URL,
+    MODEL_API_KEY: process.env.MODEL_API_KEY,
+    MODEL_EXTRA_BODY: process.env.MODEL_EXTRA_BODY,
+    TEACHER_ASK_MODELS: process.env.TEACHER_ASK_MODELS,
+  };
   const store = memoryTeacherStore();
   const student = "e2e-identify";
+  const invite = signInvite(student, secret);
+  const saved = new Set<string>();
   const rows: { it: Item; got: number; how: string; ms?: number }[] = [];
+  // 全部问模型（看第 4 层自己多准）用 --all；默认和线上一样：规则认出来就不看模型说的步
+  const all = process.argv.includes("--all");
   for (const [i, it] of items.entries()) {
     const { script, text } = scriptOf(it.id);
-    const lessonId = `e2e-id-${it.id}`;
-    await store.saveDoc(student, lessonId, {
-      v: 2,
-      id: lessonId,
-      createdAt: Date.now(),
-      problem: { text, answers: problems[it.id as Id].answers },
-      script,
-    } as never);
-    const t0 = Date.now();
-    const r = (await handle(
-      {
-        op: "ask",
-        student,
-        id: lessonId,
-        question: it.q,
-        step: it.cur,
-        finished: it.fin,
-      } as never,
-      { store } as never,
-    )) as { status: number; body: { step?: number; how?: string } };
-    const got = r.body.step ?? -1;
-    rows.push({
-      it,
-      got,
-      how: r.body.how ?? `http${r.status}`,
-      ms: Date.now() - t0,
+    const f = identifyStep({
+      question: it.q,
+      steps: stepTextsOf(script, text),
+      current: it.cur,
+      finished: it.fin,
     });
-    process.stdout.write(`${i + 1}${got === it.exp ? "✓" : "✗"} `);
+    if (f && !all) {
+      rows.push({ it, got: f.step, how: f.how });
+      continue;
+    }
+    // 题号只能是 12 位小写字母和数字
+    const lesson = `eidentify${it.id.toLowerCase()}`.padEnd(12, "0");
+    if (!saved.has(lesson)) {
+      saved.add(lesson);
+      const p = problems[it.id as Id];
+      await store.saveLesson(
+        student,
+        {
+          id: lesson,
+          createdAt: Date.now(),
+          subject: "数学",
+          title: p.text.slice(0, 40),
+          confidence: "verified",
+        },
+        {
+          id: lesson,
+          v: 2,
+          student,
+          createdAt: Date.now(),
+          problem: {
+            subject: "数学",
+            text: p.text,
+            figure: null,
+          },
+          figure: {
+            program: "",
+            how: "none",
+            labels: [],
+            errors: [],
+            checks: [],
+          },
+          script,
+          tryIt: null,
+          confidence: "verified",
+          passed: [],
+          issues: [],
+          models: { solve: "fixture" },
+          timings: {},
+          notes: [],
+        },
+      );
+    }
+    const t0 = Date.now();
+    const res = await handle(
+      new Request("https://x.test/api/lesson", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          op: "ask",
+          invite,
+          lesson,
+          step: it.cur,
+          finished: it.fin,
+          question: it.q,
+        }),
+      }),
+      { store, env },
+    );
+    const b = (await res.json().catch(() => ({}))) as {
+      step?: number;
+      how?: string;
+      model?: string;
+    };
+    const got = res.ok ? b.step ?? -1 : -1;
+    const how = res.ok ? `${b.how}·${b.model}` : `http${res.status}`;
+    rows.push({ it, got, how, ms: Date.now() - t0 });
+    console.log(
+      `  ${i + 1} ${got === it.exp ? "✓" : "✗"} ${it.id} 应 ${
+        it.exp
+      } 得 ${got}（${how}，${((Date.now() - t0) / 1000).toFixed(0)}s）`,
+    );
   }
-  console.log();
   report(rows);
 };
 
