@@ -24,7 +24,48 @@ let audioCtx: AudioContext | null = null;
 
 export const audioContext = () => audioCtx;
 
-/** 在点击里调（开始讲、接着听、听音页）：先让浏览器朗读空说一句、建好并恢复 AudioContext，放 1 个样本的静音 */
+const audioCtor = () =>
+  window.AudioContext ??
+  (window as unknown as { webkitAudioContext?: typeof AudioContext })
+    .webkitAudioContext;
+
+/**
+ * 提前建好播放器，不放在点击里：第一次 new AudioContext 要初始化声音设备，本机 Chrome 量到约 550 ms，
+ * 放在「开始讲」的点击里整页卡半秒（手机更久，12-18 e2e 量到的开讲长帧就是它）。
+ * 提前建的是暂停状态（浏览器不让没点过就出声），点击里 unlockAudio 再 resume，iOS / 微信照样能解锁。
+ */
+export const prewarmAudio = () => {
+  if (audioCtx) {
+    return;
+  }
+  try {
+    const AC = audioCtor();
+    if (AC) {
+      audioCtx = new AC();
+    }
+  } catch {
+    // 没有 Web Audio：第 2 层用不了，落到只有字幕
+  }
+};
+
+/** 浏览器空闲时再建（别挡住她正在点的东西）；返回取消 */
+export const prewarmAudioWhenIdle = () => {
+  if (audioCtx) {
+    return () => {};
+  }
+  const w = window as unknown as {
+    requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (w.requestIdleCallback) {
+    const id = w.requestIdleCallback(prewarmAudio, { timeout: 4000 });
+    return () => w.cancelIdleCallback?.(id);
+  }
+  const t = window.setTimeout(prewarmAudio, 1500);
+  return () => window.clearTimeout(t);
+};
+
+/** 在点击里调（开始讲、接着听、听音页）：先让浏览器朗读空说一句、恢复 AudioContext（没提前建好就现建），放 1 个样本的静音 */
 export const unlockAudio = () => {
   try {
     if ("speechSynthesis" in window) {
@@ -36,10 +77,7 @@ export const unlockAudio = () => {
     // 不支持就算了
   }
   try {
-    const AC =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
+    const AC = audioCtor();
     if (!AC) {
       return;
     }

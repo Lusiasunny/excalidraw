@@ -322,6 +322,68 @@ const run = async (id: string, mode: string): Promise<Result> => {
     },
     [SPEED, VOICE, phone] as const,
   );
+  // LOAF_EARLY=1 时也记浏览器朗读、AudioContext 每次调用花了多久
+  if (process.env.LOAF_EARLY) {
+    await ctx.addInitScript(() => {
+      const w = window as unknown as {
+        __calls: string[];
+        AudioContext: typeof AudioContext;
+      };
+      w.__calls = [];
+      const time = <T>(name: string, f: () => T): T => {
+        const a = performance.now();
+        try {
+          return f();
+        } finally {
+          const ms = performance.now() - a;
+          if (ms > 5) {
+            w.__calls.push(`${name} ${Math.round(ms)}ms`);
+          }
+        }
+      };
+      // 改原型，不碰 window.speechSynthesis 本身（第一次取它可能就很慢，提前取会把要量的东西量没了）
+      const SP = (
+        window as unknown as {
+          SpeechSynthesis?: { prototype: SpeechSynthesis };
+        }
+      ).SpeechSynthesis?.prototype;
+      if (SP) {
+        const speak = SP.speak;
+        const cancel = SP.cancel;
+        const voices = SP.getVoices;
+        SP.speak = function (this: SpeechSynthesis, u) {
+          return time("speak", () => speak.call(this, u));
+        };
+        SP.cancel = function (this: SpeechSynthesis) {
+          return time("cancel", () => cancel.call(this));
+        };
+        SP.getVoices = function (this: SpeechSynthesis) {
+          return time("getVoices", () => voices.call(this));
+        };
+      }
+      const desc = Object.getOwnPropertyDescriptor(window, "speechSynthesis");
+      if (desc?.get) {
+        const get = desc.get;
+        Object.defineProperty(window, "speechSynthesis", {
+          configurable: true,
+          get() {
+            return time("取 speechSynthesis", () => get.call(window));
+          },
+        });
+      }
+      const AC = w.AudioContext;
+      if (AC) {
+        w.AudioContext = class extends AC {
+          constructor(o?: AudioContextOptions) {
+            const a = performance.now();
+            super(o);
+            const ms = performance.now() - a;
+            w.__calls.push(`new AudioContext ${Math.round(ms)}ms`);
+          }
+        };
+      }
+    });
+  }
   // COUNT_CANVAS=1：数整节课新建了多少个 canvas（Excalidraw 每个元素的缓存图都是一个 canvas）
   if (process.env.COUNT_CANVAS) {
     await ctx.addInitScript(() => {
@@ -533,9 +595,71 @@ const run = async (id: string, mode: string): Promise<Result> => {
       await page.locator(".opt").nth(1).click();
     }
     await shot("07");
+    // LOAF_EARLY=1：点「开始讲」之前就记长动画帧（> 100 ms），看开讲那一下卡在哪段脚本
+    if (process.env.LOAF_EARLY) {
+      await page.evaluate(() => {
+        const w = window as unknown as { __early: string[] };
+        w.__early = [];
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as unknown as Array<{
+            duration: number;
+            scripts: Array<{
+              duration: number;
+              invoker: string;
+              sourceFunctionName: string;
+              sourceURL: string;
+              sourceCharPosition: number;
+            }>;
+          }>) {
+            if (e.duration > 100) {
+              w.__early.push(
+                `${Math.round(e.duration)}ms：${e.scripts
+                  .map(
+                    (x) =>
+                      `${x.invoker}/${x.sourceFunctionName || "?"}@${
+                        (x.sourceURL.split("/").pop() ?? "").split("?")[0]
+                      }:${x.sourceCharPosition} ${Math.round(x.duration)}ms`,
+                  )
+                  .join("；")}`,
+              );
+            }
+          }
+        }).observe({ type: "long-animation-frame", buffered: false });
+      });
+    }
+    // PROFILE_START=<文件>：点「开始讲」前后录 CPU 性能记录（.cpuprofile）
+    const prof = process.env.PROFILE_START
+      ? await ctx.newCDPSession(page)
+      : null;
+    if (prof) {
+      await prof.send("Profiler.enable");
+      await prof.send("Profiler.setSamplingInterval", { interval: 200 });
+      await prof.send("Profiler.start");
+    }
     await click("开始讲");
     const tStart = Date.now();
     await page.locator(".tv2b").waitFor({ timeout: 10_000 });
+    if (prof) {
+      await sleep(1500);
+      const { profile } = await prof.send("Profiler.stop");
+      fs.writeFileSync(
+        `${process.env.PROFILE_START}-${id}-${
+          phone ? "phone" : "desk"
+        }.cpuprofile`,
+        JSON.stringify(profile),
+      );
+    }
+    if (process.env.LOAF_EARLY) {
+      await sleep(2500);
+      res.notes.push(
+        `开讲前后的长帧：${await page.evaluate(() =>
+          (window as unknown as { __early: string[] }).__early.join(" | "),
+        )}`,
+        `朗读和播放器调用：${await page.evaluate(() =>
+          (window as unknown as { __calls: string[] }).__calls.join("，"),
+        )}`,
+      );
+    }
     if (phone) {
       const cdp = await ctx.newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });

@@ -43,7 +43,7 @@ import {
 import { Home } from "./pages/home";
 import { VoicePage } from "./pages/voice";
 import { ExportAll } from "./exportAll";
-import { unlockAudio } from "./speaker";
+import { prewarmAudioWhenIdle, unlockAudio } from "./speaker";
 import { downscale, loadPhoto, savePhoto } from "./photo";
 
 import "./teacher2.scss";
@@ -193,7 +193,10 @@ export default function TeacherApp() {
     document.documentElement.classList.add("teacher-root");
     const flush = () => log.beacon();
     window.addEventListener("pagehide", flush);
+    // 播放器提前建（暂停着），「开始讲」那一下就不用等声音设备初始化
+    const stopWarm = prewarmAudioWhenIdle();
     return () => {
+      stopWarm();
       window.removeEventListener("pagehide", flush);
       document.documentElement.classList.remove("teacher-root");
     };
@@ -767,6 +770,9 @@ function Recognizing(props: {
   // 「换个老师」：重新认，先用备用模型
   const [alt, setAlt] = useState(false);
   const { photo, onDone, onFull } = props;
+
+  // 等识题的这十几秒她只是看着：播放器还没建就趁这会儿建
+  useEffect(() => prewarmAudioWhenIdle(), []);
 
   useEffect(() => {
     const ctrl = new AbortController();

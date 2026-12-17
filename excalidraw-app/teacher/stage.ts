@@ -14,6 +14,7 @@ import {
   convertToExcalidrawElements,
   newElementWith,
 } from "@excalidraw/excalidraw";
+import { syncInvalidIndices } from "@excalidraw/element";
 
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 
@@ -719,8 +720,13 @@ export class Stage {
     const others = this.api
       .getSceneElementsIncludingDeleted()
       .filter((e) => !this.owned.has(e.id));
+    const all = [...els, ...others];
+    // 先自己把顺序号（fractional index）理好再交给 Excalidraw：新写的字插在中间，还没有合法的顺序号。
+    // 正式版 Excalidraw 收到后自己理（只改不合法的那几个），结果一样；开发版每分钟先查一次，没理好就直接抛错，
+    // 这一帧的 render 跟着抛出去（12-18 有声 e2e 讲到一分多钟撞到，之后讲题卡住）。
+    syncInvalidIndices(all);
     this.api.updateScene({
-      elements: [...els, ...others],
+      elements: all,
       captureUpdate: CaptureUpdateAction.NEVER,
     });
   };
