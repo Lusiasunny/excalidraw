@@ -42,6 +42,8 @@ const MODES =
     ? ["desk", "phone"]
     : [process.argv[4]];
 const TEACH = (process.argv[5] ?? "teach") as "teach" | "qa";
+/** 第 6 个参数 voice：讲题照常出声，直接用第 2 层（本地模型），讲完查真的是模型说的 */
+const VOICE = process.argv[6] === "voice";
 const SPEED = Number(process.env.SPEED ?? 6);
 const FONT = path.resolve(
   process.env.FONT ?? "../../AI带学/讲题版/字体/honglei-board.woff2",
@@ -114,6 +116,10 @@ const fakeModels = (id: string, calls: string[]): Fetch =>
     } else if (first.startsWith("你在判断一个初中生")) {
       calls.push("judge");
       reply = "对";
+    } else if (first.startsWith("这是一个初中生提问时附的一张图")) {
+      calls.push("askimg");
+      await sleep(600);
+      reply = "图里写着 AB = √(6² + 8²) = 10。";
     } else if (first.startsWith("这是一个初中生在白板上手写")) {
       calls.push("hand");
       reply = "4.8";
@@ -163,6 +169,8 @@ interface Result {
   frames?: Record<string, number | string>;
   events: string[];
   calls: string[];
+  voice?: unknown;
+  voicePage?: Record<string, string | undefined>;
 }
 
 type St = {
@@ -189,6 +197,17 @@ const state = (page: Page) =>
     ).__teacher2;
     return (t?.player.getState() ?? null) as St | null;
   });
+
+/** 老师真的在等她回答（判答的那几秒 phase 还是 waiting，但不收回答） */
+const waitingAnswer = (page: Page) =>
+  page.evaluate(
+    () =>
+      !!(
+        window as unknown as {
+          __teacher2?: { player: { waitingAnswer: boolean } };
+        }
+      ).__teacher2?.player.waitingAnswer,
+  );
 
 /** 现在等着回答的那一问的标准答案（从最后一张老师问你卡的问题对到脚本里） */
 const currentAsk = (page: Page) =>
@@ -259,9 +278,35 @@ const run = async (id: string, mode: string): Promise<Result> => {
           acceptDownloads: true,
         },
   );
-  await ctx.addInitScript((speed) => {
-    window.localStorage.setItem("teacher:testSpeed", String(speed));
-  }, SPEED);
+  await ctx.addInitScript(
+    ([speed, voice, noMic]) => {
+      window.localStorage.setItem("teacher:testSpeed", String(speed));
+      if (voice) {
+        window.localStorage.setItem("teacher:testVoice", "wasm");
+      }
+      // 手机这遍当成没有语音输入的浏览器（微信、火狐）：话筒要藏起来（F6）
+      if (noMic) {
+        const w = window as unknown as Record<string, unknown>;
+        delete w.SpeechRecognition;
+        delete w.webkitSpeechRecognition;
+      }
+    },
+    [SPEED, VOICE, phone] as const,
+  );
+  // COUNT_CANVAS=1：数整节课新建了多少个 canvas（Excalidraw 每个元素的缓存图都是一个 canvas）
+  if (process.env.COUNT_CANVAS) {
+    await ctx.addInitScript(() => {
+      const w = window as unknown as { __canvasMade: number };
+      w.__canvasMade = 0;
+      const orig = document.createElement.bind(document);
+      document.createElement = ((tag: string, o?: ElementCreationOptions) => {
+        if (String(tag).toLowerCase() === "canvas") {
+          w.__canvasMade++;
+        }
+        return orig(tag, o);
+      }) as typeof document.createElement;
+    });
+  }
   const page = await ctx.newPage();
   page.on("pageerror", (e) => res.errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
@@ -384,6 +429,20 @@ const run = async (id: string, mode: string): Promise<Result> => {
       const cdp = await ctx.newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     }
+    // FRAME_TRACE=<前缀>：录整节课的性能记录（查 >50 ms 的帧花在哪），录制本身会让帧变慢一点
+    const trace = process.env.FRAME_TRACE;
+    if (trace) {
+      await browser.startTracing(page, {
+        path: `${trace}-${id}-${phone ? "phone" : "desk"}.json`,
+        categories: [
+          "devtools.timeline",
+          "disabled-by-default-devtools.timeline",
+          "disabled-by-default-devtools.timeline.frame",
+          "v8.execute",
+          "blink.user_timing",
+        ],
+      });
+    }
     await startFrames(page);
     let wrongDone = false;
     let asked = false;
@@ -419,7 +478,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
         await shot("08");
         shot08 = true;
       }
-      if (st.phase === "waiting") {
+      if (st.phase === "waiting" && (await waitingAnswer(page))) {
         const ask = await currentAsk(page);
         const key = `${st.step}:${ask?.q ?? "?"}`;
         if (key !== lastWait || true) {
@@ -446,6 +505,19 @@ const run = async (id: string, mode: string): Promise<Result> => {
           lastWait = key;
           await page.locator(".b-in").fill(ans);
           await page.locator(".b-in").press("Enter");
+          // 判完以前（慢手机上要几秒）不再答：同一句答两遍，第二遍就成了「你问」
+          await page
+            .waitForFunction(
+              () =>
+                !(
+                  window as unknown as {
+                    __teacher2?: { player: { waitingAnswer: boolean } };
+                  }
+                ).__teacher2?.player.waitingAnswer,
+              null,
+              { timeout: 5000 },
+            )
+            .catch(() => {});
           await sleep(1200);
           continue;
         }
@@ -455,15 +527,22 @@ const run = async (id: string, mode: string): Promise<Result> => {
         await page.locator(".b-in").fill("为什么 AB 是 10？");
         await page.locator(".b-in").press("Enter");
         const tAsk = Date.now();
-        await page.waitForFunction(
-          () => !!document.querySelector(".nt.ty-you"),
-          null,
-          { timeout: 30_000 },
-        );
+        const mine = () =>
+          [...document.querySelectorAll(".nt.ty-you")].find((n) =>
+            /为什么 ?AB ?是 ?10/.test((n as HTMLElement).innerText),
+          );
+        await page
+          .waitForFunction(mine, null, { timeout: 30_000 })
+          .catch(() => res.errors.push("你问没出卡"));
         res.ms.askCard = Date.now() - tAsk;
         await page
           .waitForFunction(
-            () => !!document.querySelector(".nt.ty-you .fb"),
+            () =>
+              !![...document.querySelectorAll(".nt.ty-you")]
+                .find((n) =>
+                  /为什么 ?AB ?是 ?10/.test((n as HTMLElement).innerText),
+                )
+                ?.querySelector(".fb"),
             null,
             { timeout: 30_000 },
           )
@@ -524,11 +603,57 @@ const run = async (id: string, mode: string): Promise<Result> => {
       res.errors.push("没测到断网和离开");
     }
     res.frames = await stopFrames(page);
+    if (process.env.COUNT_CANVAS) {
+      res.notes.push(
+        `新建 canvas ${await page.evaluate(
+          () => (window as unknown as { __canvasMade: number }).__canvasMade,
+        )} 个`,
+      );
+    }
+    if (trace) {
+      await browser.stopTracing();
+    }
     res.ms.lesson = Date.now() - tStart;
+    if (VOICE) {
+      const v = await page.evaluate(() => {
+        const t = (
+          window as unknown as {
+            __teacher2?: {
+              speaker: {
+                layer: string;
+                played: Record<string, number>;
+              };
+            };
+          }
+        ).__teacher2;
+        return {
+          layer: t?.speaker.layer,
+          played: t?.speaker.played,
+          attr: document
+            .querySelector("[data-voice]")
+            ?.getAttribute("data-voice"),
+        };
+      });
+      res.voice = v;
+      if (v.layer !== "wasm" || (v.played?.wasm ?? 0) < 5) {
+        res.errors.push(`第 2 层声音没用上：${JSON.stringify(v)}`);
+      }
+    }
     // 12 讲完了
     await page.locator(".sheet.show").waitFor({ timeout: 15_000 });
     await sleep(1200);
     await shot("12");
+    // F6：有语音输入显示话筒；没有就只剩发送
+    const micShown = await page
+      .locator(".bar .b-go .mic")
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (micShown === phone) {
+      res.errors.push(
+        phone ? "没有语音输入时还显示话筒" : "有语音输入却没显示话筒",
+      );
+    }
     if (!shot09) {
       res.errors.push("没测到讲的时候问");
     }
@@ -545,6 +670,48 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .catch(() => res.errors.push("讲完再问没出卡"));
     await sleep(1500);
     await shot("13");
+    // F7 加图问：选一张图、打一句话一起发；你问卡写「（附图）」，服务端先看图
+    {
+      const before = await page.locator(".nt.ty-you").count();
+      await page.locator(".bar input[type=file]").setInputFiles(photoFor(id));
+      const att = await page
+        .locator(".b-att")
+        .waitFor({ timeout: 8000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!att) {
+        res.errors.push("加图：选了图没出预览");
+      } else {
+        await page.locator(".b-in").fill("这张图里的式子对吗？");
+        await page.locator(".b-in").press("Enter");
+        const ok = await page
+          .waitForFunction(
+            (n) => {
+              const all = [...document.querySelectorAll(".nt.ty-you")];
+              return (
+                all.length > n &&
+                /附图/.test((all[all.length - 1] as HTMLElement).innerText) &&
+                !!all[all.length - 1].querySelector(".fb")
+              );
+            },
+            before,
+            { timeout: 30_000 },
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+        if (!ok || !res.calls.includes("askimg")) {
+          res.errors.push(
+            `加图问没答（卡 ${ok}，看图 ${res.calls.includes("askimg")}）`,
+          );
+        }
+        await sleep(800);
+        await shot("13f");
+      }
+    }
     // 21 长按一行板书：「这步可能讲错了」→ 老师重算这一步，写在那一步下面
     const pt = await page.evaluate(async () => {
       const t = (
@@ -567,6 +734,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
                 h: number;
                 step: number;
                 figure: boolean;
+                kind?: string;
                 text?: string;
               }[];
               look: (id: string, now?: boolean) => Promise<void>;
@@ -574,20 +742,33 @@ const run = async (id: string, mode: string): Promise<Result> => {
           };
         }
       ).__teacher2;
-      const b = t.stage
+      // 板书的行（式子、步骤标题）：有等号的先试；按下去的地方要真落在板上（不被卡片、底栏、讲完的面板挡住）
+      const lines = t.stage
         .boxes()
-        .find((x) => x.step >= 1 && !x.figure && /=/.test(x.text ?? ""));
-      if (!b) {
-        return null;
+        .filter(
+          (x) =>
+            x.step >= 1 &&
+            !x.figure &&
+            (x.kind === "eq" || x.kind === "head") &&
+            (x.text ?? "").trim(),
+        )
+        .sort(
+          (p, q) =>
+            Number(/=/.test(q.text ?? "")) - Number(/=/.test(p.text ?? "")),
+        );
+      for (const b of lines.slice(0, 8)) {
+        await t.stage.look(b.id, true);
+        await new Promise((r) => setTimeout(r, 700));
+        const a = t.api.getAppState();
+        const z = a.zoom.value;
+        const x = (b.x + 24 + a.scrollX) * z + a.offsetLeft;
+        const y = (b.y + b.h / 2 + a.scrollY) * z + a.offsetTop;
+        const el = document.elementFromPoint(x, y);
+        if (el?.closest(".tv2-canvas") && !el.closest(".nt")) {
+          return { x, y };
+        }
       }
-      await t.stage.look(b.id, true);
-      await new Promise((r) => setTimeout(r, 700));
-      const a = t.api.getAppState();
-      const z = a.zoom.value;
-      return {
-        x: (b.x + 24 + a.scrollX) * z + a.offsetLeft,
-        y: (b.y + b.h / 2 + a.scrollY) * z + a.offsetTop,
-      };
+      return null;
     });
     if (!pt) {
       res.errors.push("长按：板上没找到式子");
@@ -690,6 +871,43 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .catch(() => res.errors.push("回看没画完"));
     await sleep(1500);
     await shot("17");
+    // 17 顶栏：手机从板子最上面开始看（读题在顶上，不空一大块）；电脑有 ···（存成图片、删除）
+    if (phone) {
+      const firstY = await page.evaluate(() => {
+        const t2 = (
+          window as unknown as {
+            __teacher2?: {
+              stage: {
+                boxes: () => Array<{ id: string; y: number; h: number }>;
+              };
+              api: {
+                getAppState: () => { scrollY: number; zoom: { value: number } };
+              };
+            };
+          }
+        ).__teacher2;
+        const bs = t2?.stage.boxes() ?? [];
+        if (!t2 || !bs.length) {
+          return null;
+        }
+        const st = t2.api.getAppState();
+        // 屏幕 y = (板上 y + scrollY) × 缩放
+        return (Math.min(...bs.map((b) => b.y)) + st.scrollY) * st.zoom.value;
+      });
+      if (firstY !== null && (firstY < 80 || firstY > 260)) {
+        res.errors.push(`回看时板子最上面在屏幕 ${Math.round(firstY)} px`);
+      }
+    } else {
+      await page.locator(".tb-more .tb-btn").click();
+      const items = await page
+        .locator(".tb-more .tb-menu button")
+        .allInnerTexts();
+      if (items.join("|") !== "存成图片|删除这道题") {
+        res.errors.push(`回看 ··· 菜单是 ${items.join("|")}`);
+      }
+      await shot("17m");
+      await page.locator(".tb-more .tb-btn").click();
+    }
     const youCards = await page.locator(".nt.ty-you").count();
     if (youCards < 2) {
       res.errors.push(`回看时你问卡只有 ${youCards} 张`);
@@ -708,6 +926,53 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .waitFor({ timeout: 5000 });
     await sleep(800);
     await shot("16");
+    if (phone) {
+      const row = page.locator(".sw-row .item").first();
+      const box = await row.boundingBox();
+      if (!box) {
+        res.errors.push("我的题：手机上没有能左滑的行");
+      } else {
+        const cdp = await page.context().newCDPSession(page);
+        const y = box.y + box.height / 2;
+        const pts = [
+          box.x + box.width - 30,
+          box.x + box.width - 90,
+          box.x + box.width - 160,
+        ];
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: pts[0], y }],
+        });
+        for (const x of pts.slice(1)) {
+          await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [{ x, y }],
+          });
+          await sleep(40);
+        }
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+        await sleep(400);
+        const del = await page.locator(".sw-del").first().boundingBox();
+        const moved = await row.evaluate((e) => getComputedStyle(e).transform);
+        if (!del || moved === "none") {
+          res.errors.push(`我的题：左滑没露出删除（${moved}）`);
+        } else {
+          await shot("16s");
+          // 点一下行是收起，不是打开
+          await row.click();
+          await sleep(400);
+          if (
+            (await row.evaluate((e) => getComputedStyle(e).transform)) !==
+            "none"
+          ) {
+            res.errors.push("我的题：开着删除时点行没收起");
+          }
+        }
+      }
+    }
     // 18 提问记录
     await page
       .locator(phone ? ".tabs a" : ".side .nav", {
@@ -744,6 +1009,58 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .waitFor({ timeout: 5000 });
     await sleep(400);
     await shot("20");
+    // 20 设置 → 试听老师的声音（听音页）：第 2 层下载、合成、播放一句
+    await page.locator(".set-voice").click();
+    await page
+      .getByRole("heading", { name: "老师的声音" })
+      .waitFor({ timeout: 5000 });
+    await page.locator(".vl-l2 .btn").click();
+    const heard = await page
+      .locator('.vl-l2-res[data-msg="放完了"]')
+      .waitFor({ timeout: 90_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    const l2 = await page.locator(".vl-l2-res").evaluate((e) => ({
+      ...(e as HTMLElement).dataset,
+    }));
+    res.voicePage = l2;
+    if (!heard || l2.ok !== "true") {
+      res.errors.push(`听音页第 2 层没放出来：${JSON.stringify(l2)}`);
+    }
+    await sleep(300);
+    await shot("20v");
+    if (!phone) {
+      await page.locator(".hdr .rb").first().click();
+      await page
+        .getByRole("heading", { name: "设置" })
+        .waitFor({ timeout: 5000 });
+      const zipDl = page
+        .waitForEvent("download", { timeout: 90_000 })
+        .catch(() => null);
+      await page.getByText("导出我所有的题").click();
+      const z = await zipDl;
+      if (!z) {
+        res.errors.push("导出全部：没下载");
+      } else {
+        const f = path.join(dir, `export-${suffix}.zip`);
+        await z.saveAs(f);
+        const buf = fs.readFileSync(f);
+        const end = buf.length - 22;
+        const n =
+          buf.readUInt32LE(end) === 0x06054b50
+            ? buf.readUInt16LE(end + 10)
+            : -1;
+        const pngs = buf.toString("latin1").split("\x89PNG").length - 1;
+        res.notes.push(
+          `导出全部 ${n} 张图（${Math.round(buf.length / 1024)} KB）`,
+        );
+        if (n < 1 || pngs < n) {
+          res.errors.push(`导出全部：包不对（${n} 个文件，${pngs} 张 PNG）`);
+        }
+      }
+    }
     res.ok = res.errors.length === 0;
   } catch (e) {
     res.errors.push(
@@ -777,6 +1094,12 @@ const main = async () => {
       }
       for (const n of r.notes) {
         console.log(`   · ${n}`);
+      }
+      if (r.voice) {
+        console.log(`   · 讲题的声音 ${JSON.stringify(r.voice)}`);
+      }
+      if (r.voicePage) {
+        console.log(`   · 听音页 ${JSON.stringify(r.voicePage)}`);
       }
     }
   }

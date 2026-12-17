@@ -341,6 +341,8 @@ export default defineConfig(({ mode }) => {
             "**/firebaseSDK-*.js",
             // AI 讲题的公式排版（MathJax，约 2.2 MB），只在讲题页用到时下载
             "teacher-assets/**",
+            // 讲题老师声音的第 2 层（约 126 MB）：只在浏览器自带声音不行时由 /tts/worker.js 下载、存进 Cache Storage
+            "tts/**",
             // 讲题页的样式跟着它的脚本按需加载（脚本由下面的 manifestTransforms 去掉）
             "assets/TeacherApp-*.css",
           ],

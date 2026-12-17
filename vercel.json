@@ -23,6 +23,15 @@
       ]
     },
     {
+      "source": "/tts/v1/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
       "source": "/:file*.woff2",
       "headers": [
         {

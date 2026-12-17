@@ -67,6 +67,7 @@ import { planLesson, recognize } from "./_lib/teacher/plan.js";
 import { makeSimilar } from "./_lib/teacher/similar.js";
 
 import {
+  ASK_IMAGE_PROMPT,
   askPrompt,
   HANDWRITING_PROMPT,
   judgePrompt,
@@ -212,6 +213,8 @@ const bodySchema = z.discriminatedUnion("op", [
     finished: z.boolean().optional(),
     /** 「还没懂」再问：上一次的回答 */
     again: z.string().max(1200).optional(),
+    /** 加图问（F7）：一起发的一张图 */
+    image: imageUrl.optional(),
   }),
   z.object({
     op: z.literal("judge"),
@@ -642,7 +645,11 @@ const route = async (
         const st = stepText(doc, i);
         return `${st.title} ${st.text}`;
       }).join(" ");
-      if (looksOffTopic(body.question, `${doc.problem.text} ${whole}`, names)) {
+      // 带图的问题字面上常常不提题里的词（「这张图里的式子对吗」），不按跑题挡
+      if (
+        !body.image &&
+        looksOffTopic(body.question, `${doc.problem.text} ${whole}`, names)
+      ) {
         return ok({
           answer: {
             say: [OFF_TOPIC_SAY],
@@ -662,6 +669,45 @@ const route = async (
       }
       if (!(await quota("ask"))) {
         return fail(429, "quota", "今天问的问题太多了，明天再来");
+      }
+      // 加图问（F7）：先看图，图里说了什么一起交给答疑；看图算进看手写的额度
+      let question = body.question;
+      if (body.image) {
+        if (!(await quota("hand"))) {
+          return fail(
+            429,
+            "quota",
+            `今天看图的次数用完了（每天 ${DAY_QUOTA.hand} 次），打字问吧`,
+          );
+        }
+        const seen = await callModels(
+          ep,
+          MODELS.recognize(),
+          [
+            {
+              role: "user",
+              content: [
+                { type: "image_url", image_url: { url: body.image } },
+                { type: "text", text: ASK_IMAGE_PROMPT },
+              ],
+            },
+          ],
+          {
+            deadline: Math.min(deadline, Date.now() + 30_000),
+            timeoutMs: 25_000,
+            maxTokens: 300,
+            temperature: 0.1,
+            fetchImpl: deps.fetchImpl,
+          },
+        ).catch(() => null);
+        const desc = (seen?.content ?? "")
+          .replace(/<think>[\s\S]*?<\/think>/g, "")
+          .trim()
+          .slice(0, 240);
+        question =
+          desc && !/^看不清/.test(desc)
+            ? `${question}（她附了一张图，图里是：${desc}）`
+            : `${question}（她附了一张图，但图看不清）`;
       }
       // 认步骤 1–3 层（v2 文档 9.6）：浏览器认出的（圈了）优先，再按问题的字认
       const finished = body.finished ?? false;
@@ -693,7 +739,7 @@ const route = async (
               guess: found?.step ?? null,
               current,
               circled: body.circled,
-              question: body.question,
+              question,
               names,
               again: body.again,
             }),

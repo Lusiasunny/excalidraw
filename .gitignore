@@ -23,6 +23,8 @@ yarn-debug.log*
 yarn-error.log*
 packages/excalidraw/types
 coverage
+# 讲题老师声音的第 2 层：构建时由 scripts/fetch-tts.mjs 下载（约 126 MB，不进 Git）
+public/tts/v1/
 dev-dist
 html
 meta*.json

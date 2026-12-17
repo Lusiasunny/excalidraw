@@ -320,8 +320,27 @@ export const lineEl = (
   ])[0];
 };
 
-const shift = (el: ExcalidrawElement, dx: number, dy: number) =>
-  dx || dy ? newElementWith(el, { x: el.x + dx, y: el.y + dy }) : el;
+/**
+ * 块里的元素（相对坐标）挪到板上的位置。同一个元素、同样的偏移就给回上次那个对象：
+ * Excalidraw 按对象缓存每个元素画好的图（一个 canvas），每帧都给新对象，它就每帧把看得见的元素全重画一遍
+ * （12-18 量到一道题 24 秒新建 2 万多个 canvas，手机上隔一阵来一次 50–80 ms 的垃圾回收）。
+ */
+const shifted = new WeakMap<
+  ExcalidrawElement,
+  { dx: number; dy: number; out: ExcalidrawElement }
+>();
+const shift = (el: ExcalidrawElement, dx: number, dy: number) => {
+  if (!dx && !dy) {
+    return el;
+  }
+  const c = shifted.get(el);
+  if (c && c.dx === dx && c.dy === dy) {
+    return c.out;
+  }
+  const out = newElementWith(el, { x: el.x + dx, y: el.y + dy });
+  shifted.set(el, { dx, dy, out });
+  return out;
+};
 
 // ─────────────────────────── 板子 ───────────────────────────
 
@@ -349,6 +368,8 @@ export class Stage {
   private last: LResult | null = null;
   private moveAnim = 0;
   private camAnim = 0;
+  /** 正在走的那段镜头的 resolve：被新镜头、她拖板子打断时也要 resolve，不然等它的讲解 / 回答会一直卡住 */
+  private camRes: (() => void) | null = null;
   private expected: { x: number; y: number; z: number } | null = null;
   private penPos: Pt | null = null;
   private idleTimer = 0;
@@ -405,7 +426,7 @@ export class Stage {
 
   destroy() {
     this.unsub?.();
-    cancelAnimationFrame(this.camAnim);
+    this.stopCam();
     cancelAnimationFrame(this.moveAnim);
     clearTimeout(this.idleTimer);
     this.world.removeEventListener("click", this.onWorldClick);
@@ -431,8 +452,17 @@ export class Stage {
     return { x: st.scrollX, y: st.scrollY, z: st.zoom.value };
   }
 
-  camTo(t: { x: number; y: number; z?: number }, ms = 450) {
+  /** 停下正在走的镜头（等它的照样往下走） */
+  private stopCam() {
     cancelAnimationFrame(this.camAnim);
+    this.camAnim = 0;
+    const r = this.camRes;
+    this.camRes = null;
+    r?.();
+  }
+
+  camTo(t: { x: number; y: number; z?: number }, ms = 450) {
+    this.stopCam();
     const f = this.cam();
     const z1 = t.z ?? f.z;
     if (this.ctl.instant) {
@@ -443,6 +473,7 @@ export class Stage {
     }
     const t0 = performance.now();
     return new Promise<void>((res) => {
+      this.camRes = res;
       const step = (now: number) => {
         const k = Math.min(1, (now - t0) / ms);
         const e = easeIO(k);
@@ -455,6 +486,7 @@ export class Stage {
           this.camAnim = requestAnimationFrame(step);
         } else {
           this.camAnim = 0;
+          this.camRes = null;
           res();
         }
       };
@@ -529,7 +561,20 @@ export class Stage {
     }
   }
 
-  /** 把一块放进镜头（跟随时）；force：学生点了「跟随老师」或要去那一步回答 */
+  /** 回看：从板子最上面开始看（手机上整块板放不进一屏，原来会把读题放到屏幕中间，上面空一大块） */
+  async toTop(ms = 0) {
+    if (!this.blocks.length) {
+      return;
+    }
+    let y0 = Infinity;
+    for (const b of this.blocks) {
+      y0 = Math.min(y0, this.last?.pos[b.id]?.y ?? b.oy);
+    }
+    this.setFollow(true);
+    const z = this.d.zoom;
+    await this.camTo({ x: 0, y: (this.band().top + 12) / z - y0, z }, ms);
+  }
+
   /** 讲完、回看：电脑上整块板缩进一屏（缩得不太小才缩），一眼看全；缩不进就不动，返回 false */
   async overview(ms = 600) {
     if (this.d.phone || !this.blocks.length) {
@@ -586,8 +631,7 @@ export class Stage {
   }
 
   private userMoved() {
-    cancelAnimationFrame(this.camAnim);
-    this.camAnim = 0;
+    this.stopCam();
     this.expected = null;
     const st = this.api.getAppState();
     this.expected = { x: st.scrollX, y: st.scrollY, z: st.zoom.value };
@@ -1902,6 +1946,7 @@ export class Stage {
         h: b.h,
         step: b.step,
         figure: b.id === "r-fig",
+        kind: b.kind,
         text: b.text,
       }));
   }

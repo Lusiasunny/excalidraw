@@ -18,14 +18,17 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { I } from "./icons";
 import { askOf } from "./pages/home";
 import { getProgress, saveProgress } from "./local";
+import { downscale } from "./photo";
 import { Player2 } from "./player2";
 import { boardImage, shareOrDownload } from "./saveImage";
 import { Speaker } from "./speaker";
+
 import { Stage, TYPE_SHORT } from "./stage";
 import { TESTING } from "./testKnob";
 
 import type { EventLog } from "./api";
 import type { PastAsk, PlayState } from "./player2";
+import type { VoiceLayer } from "./speaker";
 import type { NoteType } from "../../board-core/teach/layout2";
 import type {
   LessonDoc,
@@ -63,6 +66,10 @@ export interface LessonProps {
   onSimilar?: (lessonId: string) => void;
   /** 回看时「从头再听」 */
   onReplay?: () => void;
+  /** 回看时 ··· 里的「删除这道题」 */
+  onDelete?: () => void;
+  /** 导出全部用：回看画完出的图交给它（不下载、不记讲到哪、不记事件） */
+  onBoardImage?: (blob: Blob) => void;
 }
 
 const PENS: [string, string, string][] = [
@@ -99,11 +106,19 @@ export default function Lesson(props: LessonProps) {
   const [text, setText] = useState("");
   const [deskMode, setDeskMode] = useState<"inline" | "margin" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 加图问（F7）：选好的一张图，和下一句问题一起发
+  const [att, setAtt] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [voiceLayer, setVoiceLayer] = useState<VoiceLayer>("local");
+  const noticeTimer = useRef(0);
+  const logRef = useRef(props.log);
+  logRef.current = props.log;
   // 回看：讲完的那张单子先收起来（顶上有「从头再听」，底下小条能打开）
   const [sheetOpen, setSheetOpen] = useState(!props.start?.review);
   const [rate, setRate] = useState(props.rate);
   const [mode, setMode] = useState(props.mode);
   const [modeMenu, setModeMenu] = useState(false);
+  const [moreMenu, setMoreMenu] = useState(false);
   // 第 21 页：要离开（点返回、切走回来）
   const [leaveAsk, setLeaveAsk] = useState(false);
   const leavePaused = useRef(false);
@@ -126,8 +141,25 @@ export default function Lesson(props: LessonProps) {
   const speaker = useMemo(
     () =>
       new Speaker({
-        onLayer: (_l, n) => n && setNotice(n),
-        loadWasm: () => import("./wasmVoice").then((m) => m.createWasmVoice()),
+        onLayer: (l, n) => {
+          setVoiceLayer(l);
+          logRef.current.add({ kind: "voice", data: { layer: l } });
+          window.clearTimeout(noticeTimer.current);
+          if (n) {
+            setNotice(n);
+            // 下载进度一直显示到下完；别的提示 6 秒后收起
+            if (l !== "loading") {
+              noticeTimer.current = window.setTimeout(
+                () => setNotice(null),
+                6000,
+              );
+            }
+          } else if (l !== "loading") {
+            setNotice(null);
+          }
+        },
+        loadWasm: (onProgress) =>
+          import("./wasmVoice").then((m) => m.createWasmVoice({ onProgress })),
       }),
     [],
   );
@@ -194,6 +226,7 @@ export default function Lesson(props: LessonProps) {
         player: p,
         stage: st,
         api,
+        speaker,
       };
     }
     void p.run();
@@ -238,8 +271,11 @@ export default function Lesson(props: LessonProps) {
     [],
   );
   const review = !!props.saved && !!props.start?.review;
+  /** 导出全部开的板：不记讲到哪、出图交给它 */
+  const onBoardImage = props.onBoardImage;
+  const exporting = !!onBoardImage;
   useEffect(() => {
-    if (!st?.lessonId || !st.steps.length) {
+    if (!st?.lessonId || !st.steps.length || exporting) {
       return;
     }
     const prev = getProgress(st.lessonId);
@@ -255,6 +291,7 @@ export default function Lesson(props: LessonProps) {
       mode: review ? prev?.mode ?? mode : mode,
     });
   }, [
+    exporting,
     st?.lessonId,
     st?.step,
     st?.finished,
@@ -306,6 +343,10 @@ export default function Lesson(props: LessonProps) {
     setSaving(true);
     try {
       const blob = await boardImage(api, stage.cards());
+      if (onBoardImage) {
+        onBoardImage(blob);
+        return;
+      }
       await shareOrDownload(
         blob,
         `讲题-${new Date().toISOString().slice(0, 10)}.png`,
@@ -316,7 +357,7 @@ export default function Lesson(props: LessonProps) {
     } finally {
       setSaving(false);
     }
-  }, [api, stage, saving, props.log, st?.lessonId]);
+  }, [api, stage, saving, props.log, st?.lessonId, onBoardImage]);
 
   useEffect(() => {
     if (props.autoSave && st?.finished) {
@@ -407,6 +448,13 @@ export default function Lesson(props: LessonProps) {
       return;
     }
     const t = text.trim();
+    if (att) {
+      const img = att;
+      setAtt(null);
+      setText("");
+      player.send(t, null, img);
+      return;
+    }
     const strokes = penMode ? draft() : [];
     if (!t && !strokes.length) {
       return;
@@ -508,7 +556,9 @@ export default function Lesson(props: LessonProps) {
     window.clearTimeout(lpTimer.current);
     lpAt.current = null;
   };
-  const can = !!text.trim() || (penMode && draft().length > 0);
+  const can = !!text.trim() || !!att || (penMode && draft().length > 0);
+  // 话筒（F6）：浏览器没有语音输入就不显示话筒，按钮只当发送用
+  const mic = hasDictation();
   const cls = [
     "tv2b",
     phone ? "phone" : "desk",
@@ -533,7 +583,7 @@ export default function Lesson(props: LessonProps) {
     : "";
 
   return (
-    <div className={cls}>
+    <div className={cls} data-voice={voiceLayer}>
       <div
         className="tv2-canvas"
         onPointerDown={() => s?.finished && setSheetOpen(false)}
@@ -627,11 +677,6 @@ export default function Lesson(props: LessonProps) {
             )}
           </span>
         )}
-        {review && props.onReplay && (
-          <button className="tb-btn tb-replay" onClick={props.onReplay}>
-            ▶ 从头再听
-          </button>
-        )}
         <span className="tb-sp" />
         {deskMode && (
           <span className="modesw" id="modesw">
@@ -650,6 +695,49 @@ export default function Lesson(props: LessonProps) {
             </button>
           </span>
         )}
+        {review && props.onReplay && (
+          <button className="tb-btn tb-replay" onClick={props.onReplay}>
+            ▶ 从头再听
+          </button>
+        )}
+        {review && !phone && (
+          <span className="tb-more">
+            <button
+              className="tb-btn"
+              aria-label="更多"
+              onClick={() => setMoreMenu((v) => !v)}
+            >
+              ···
+            </button>
+            {moreMenu && (
+              <span className="tb-menu tb-menu-r">
+                <button
+                  onClick={() => {
+                    setMoreMenu(false);
+                    void saveImage();
+                  }}
+                >
+                  存成图片
+                </button>
+                {props.onDelete && (
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      setMoreMenu(false);
+                      if (
+                        window.confirm("删除这道题？题、板书和提问都会删掉。")
+                      ) {
+                        props.onDelete?.();
+                      }
+                    }}
+                  >
+                    删除这道题
+                  </button>
+                )}
+              </span>
+            )}
+          </span>
+        )}
         {!(review && s?.finished && !s.talking && !s.paused) && (
           <>
             <button className="tb-btn" onClick={cycleRate} aria-label="语速">
@@ -663,10 +751,12 @@ export default function Lesson(props: LessonProps) {
             />
           </>
         )}
-        <span
-          className={`tb-ava${s?.talking ? " talk" : ""}`}
-          dangerouslySetInnerHTML={svg(I.bot)}
-        />
+        {!(review && phone && !s?.talking) && (
+          <span
+            className={`tb-ava${s?.talking ? " talk" : ""}`}
+            dangerouslySetInnerHTML={svg(I.bot)}
+          />
+        )}
       </div>
 
       <div className="legend" id="legend">
@@ -858,7 +948,19 @@ export default function Lesson(props: LessonProps) {
             dangerouslySetInnerHTML={svg(I.x)}
           />
         </div>
-        <div className={`bar${can ? " can" : ""}`} id="bar">
+        {att && (
+          <div className="b-att">
+            <img src={att} alt="" />
+            <span>这张图会和你的问题一起发给老师</span>
+            <button aria-label="不要这张图" onClick={() => setAtt(null)}>
+              ×
+            </button>
+          </div>
+        )}
+        <div
+          className={`bar${can ? " can" : ""}${mic ? "" : " nomic"}`}
+          id="bar"
+        >
           <button
             className="b-pen"
             aria-label="画笔"
@@ -886,9 +988,30 @@ export default function Lesson(props: LessonProps) {
             }}
           />
           <button
+            className="b-plus"
+            aria-label="加图"
+            onClick={() => fileRef.current?.click()}
+            dangerouslySetInnerHTML={svg(I.plus)}
+          />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) {
+                downscale(f).then(setAtt, (err) =>
+                  setNotice(err instanceof Error ? err.message : "图片打不开"),
+                );
+              }
+            }}
+          />
+          <button
             className="b-go"
             id="go"
-            aria-label={can ? "发送" : "说话"}
+            aria-label={can || !mic ? "发送" : "说话"}
             onClick={() => (can ? void send() : startDictation(setText))}
             dangerouslySetInnerHTML={svg(I.mic + I.send)}
           />
@@ -963,6 +1086,14 @@ const PLAY =
 
 const noopSub = () => () => {};
 const nullState = () => null;
+
+const hasDictation = () => {
+  const W = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return !!(W.SpeechRecognition ?? W.webkitSpeechRecognition);
+};
 
 /** 话筒：浏览器有语音输入就用（说完填进输入框） */
 const startDictation = (setText: (s: string) => void) => {

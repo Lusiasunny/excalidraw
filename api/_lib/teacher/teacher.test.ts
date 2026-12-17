@@ -46,6 +46,7 @@ type Kind =
   | "ask"
   | "judge"
   | "hand"
+  | "askimg"
   | "similar";
 type Reply = string | { status: number };
 type Handler = (o: {
@@ -91,6 +92,7 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
       "步：2\n说：CD 是斜边上的高。\n说：用面积算两遍就能求出来。\n卡：½ × AC × BC = ½ × AB × CD\n标：荧光 CD",
     judge: () => "对",
     hand: () => "CD = 4.8",
+    askimg: () => "图里写着 CD = 24 ÷ 10 = 2.4",
     similar: () => SIMILAR_OK,
   };
   const text = (c: unknown) =>
@@ -105,6 +107,8 @@ const fakeModels = (id: string, over: Partial<Record<Kind, Handler>> = {}) => {
       ? "recognize"
       : first.startsWith("这是一个初中生在白板上手写")
       ? "hand"
+      : first.startsWith("这是一个初中生提问时附的一张图")
+      ? "askimg"
       : first.startsWith("你在判断一个初中生")
       ? "judge"
       : first.startsWith("你是初中数理化老师，给刚讲完一道题的学生出一道同类题")
@@ -970,6 +974,53 @@ describe("POST /api/lesson", () => {
     });
     expect([404, 429]).toContain(r.status);
     expect(s.models.calls.length).toBe(before);
+  });
+
+  it("v2 你问加图：先看图写成文字再问；看不清照问；算进看图次数", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    const ask = (extra: Record<string, unknown> = {}) =>
+      s.call({
+        op: "ask",
+        invite: me,
+        lesson: doc.id,
+        step: 2,
+        question: "这张图里的式子对吗",
+        image: "data:image/png;base64,AAAA",
+        ...extra,
+      });
+    const before = s.models.calls.length;
+    const r = await ask();
+    expect(r.status).toBe(200);
+    const calls = s.models.calls.slice(before);
+    expect(calls.map((c) => c.kind)).toEqual(["askimg", "ask"]);
+    expect(calls[1].prompt).toContain(
+      "她附了一张图，图里是：图里写着 CD = 24 ÷ 10 = 2.4",
+    );
+    expect(s.store.data.get(`quota:hand:xiaoming:${cnDate()}`)).toBe(1);
+    // 看图的模型挂了：照样回答，提示词说图看不清
+    const s2 = setup("M2", { askimg: () => ({ status: 500 }) });
+    const d2 = await planM2(s2);
+    const r2 = await s2.call({
+      op: "ask",
+      invite: me,
+      lesson: d2.id,
+      step: 2,
+      question: "这张图里的式子对吗",
+      image: "data:image/png;base64,AAAA",
+    });
+    expect(r2.status).toBe(200);
+    expect(s2.models.calls.at(-1)!.kind).toBe("ask");
+    expect(s2.models.calls.at(-1)!.prompt).toContain("图看不清");
+    // 看图次数用完：429，不调模型
+    s.store.data.set(`quota:hand:xiaoming:${cnDate()}`, 100);
+    const n = s.models.calls.length;
+    const r3 = await ask();
+    expect(r3.status).toBe(429);
+    expect((await r3.json()).message).toContain("看图");
+    expect(s.models.calls.length).toBe(n);
+    // 图不是 data: 图片 → 400
+    expect((await ask({ image: "http://x/y.png" })).status).toBe(400);
   });
 
   it("v2 设置：合并保存；字段名、大小有限制", async () => {

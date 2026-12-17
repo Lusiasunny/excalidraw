@@ -46,6 +46,8 @@ export interface Voice {
   muted: boolean;
   speak(text: string): Promise<SpeakResult>;
   cancel(): void;
+  /** 下一句先准备着（第 2 层声音边说这一句边合成下一句） */
+  prepare?(text: string): void;
 }
 
 export type Phase =
@@ -124,6 +126,8 @@ interface Pending {
   guess: { step: number; how: "circle" | "mention" | "words" } | null;
   reply: Promise<Awaited<ReturnType<typeof api.ask>> | null>;
   t: number;
+  /** 没问成时服务端给的原因 */
+  err?: string;
 }
 
 class Leave extends Error {}
@@ -319,6 +323,13 @@ export class Player2 {
     }
   }
 
+  /** 下一句先准备着（只有第 2 层声音用得上） */
+  private ahead(text: string | undefined) {
+    if (text && !this.fast) {
+      this.voice.prepare?.(text);
+    }
+  }
+
   // ── 主流程 ──
 
   async run() {
@@ -423,7 +434,7 @@ export class Player2 {
     } else {
       void this.stage.overview(0).then((ok) => {
         if (!ok) {
-          this.stage.look("r-head", true).catch(() => {});
+          this.stage.toTop().catch(() => {});
         }
       });
     }
@@ -480,7 +491,10 @@ export class Player2 {
           await this.stage.markFigure(m);
         }
       })();
-      await Promise.all([this.say(readSay(r)), draw]);
+      const saying = this.say(readSay(r));
+      const k = reads.indexOf(r);
+      this.ahead(reads[k + 1] ? readSay(reads[k + 1]) : undefined);
+      await Promise.all([saying, draw]);
     }
     // 要求的：红圈
     const { asks } = splitProblem(this.text);
@@ -564,7 +578,11 @@ export class Player2 {
           this.lastEqId = blk.id;
         }
       })();
-      await Promise.all([this.say(b.say), writes]);
+      const saying = this.say(b.say);
+      this.ahead(
+        b.key ? `${b.key.t}：${b.key.d}` : b.ask?.q ?? st.beats[j + 1]?.say,
+      );
+      await Promise.all([saying, writes]);
       if (b.key) {
         this.stage.addNote(step, { t: "key", title: b.key.t, body: b.key.d });
         await this.say(`${b.key.t}：${b.key.d}`);
@@ -595,12 +613,22 @@ export class Player2 {
 
   // ── 老师问你 ──
 
-  /** 等她回答（输入框、快捷按钮、写在板上） */
+  /** 等她回答（输入框、快捷按钮、写在板上）；老师看上一句时她又发的一句，直接当这次的回答 */
   private waitAnswer(): Promise<string> {
+    const early = this.early;
+    if (early) {
+      this.early = null;
+      return Promise.resolve(early);
+    }
     return new Promise((res) => {
       this.answerWaiter = res;
     });
   }
+
+  /** 老师在看上一句回答（判答、说「再想想」）时她又发来的回答 */
+  private early: string | null = null;
+  /** 上一句回答（连点两下发送的同一句不算第二次） */
+  private lastSaid = "";
 
   /** 正在等她回答的那一问（测试、以后的界面用） */
   asking: Ask | null = null;
@@ -664,6 +692,7 @@ export class Player2 {
         this.set({ subtitle: "不急，想到哪写到哪，或者点「提示一下」。" });
       }, 60_000);
       const input = await this.waitAnswer();
+      this.lastSaid = input;
       clearTimeout(this.idleTimer);
       if (this.destroyed) {
         throw new Leave();
@@ -744,6 +773,8 @@ export class Player2 {
       }
     }
     this.asking = null;
+    this.early = null;
+    this.lastSaid = "";
     const tq = this.s.stats.tq + 1;
     this.set({
       phase: this.s.finished ? "done" : "teaching",
@@ -817,12 +848,26 @@ export class Player2 {
   // ── 你问 ──
 
   /** 输入栏发送：老师问你在等回答时，像回答的当回答；其余都是提问 */
-  send(text: string, circle: Pending["circle"] = null) {
+  send(text: string, circle: Pending["circle"] = null, image?: string) {
     const t = text.trim();
+    if (image) {
+      // 加图问：带图的都是提问
+      this.ask(t || "这张图我没看懂", circle, image);
+      return;
+    }
     if (this.answerWaiter && t && !circle && !looksLikeQuestion(t)) {
       const w = this.answerWaiter;
       this.answerWaiter = null;
       w(t);
+      return;
+    }
+    // 老师还在看上一句回答（慢手机上要几秒）：像回答的不当成提问——连点两下发送的同一句不要，换了说法的当下一次回答
+    if (this.asking && t && !circle && !looksLikeQuestion(t)) {
+      if (t !== this.lastSaid) {
+        this.early = t;
+      }
+      this.set({ chip: "老师在看你的答案，等一下" });
+      window.setTimeout(() => this.set({ chip: "" }), 2000);
       return;
     }
     if (!t && !circle) {
@@ -854,7 +899,7 @@ export class Player2 {
     }
   }
 
-  private ask(question: string, circle: Pending["circle"]) {
+  private ask(question: string, circle: Pending["circle"], image?: string) {
     const doc = this.doc;
     if (!doc) {
       this.set({ chip: "老师还在备课，备好了就能问" });
@@ -906,16 +951,24 @@ export class Player2 {
         guessHow: guess?.how,
         circled: circled || undefined,
         finished: this.s.finished,
+        image,
       })
-      .catch(() => null);
-    this.pending.push({
-      text: question,
+      .catch((e: unknown) => {
+        // 服务端说了原因（额度用完、图太大）：答在卡上；真断网才说「网断了」
+        if (e instanceof Error && navigator.onLine) {
+          entry.err = e.message;
+        }
+        return null;
+      });
+    const entry: Pending = {
+      text: image ? `${question}（附图）` : question,
       circle,
       circled,
       guess,
       reply,
       t: Date.now(),
-    });
+    };
+    this.pending.push(entry);
     // 讲完了、在等老师问你的回答：不用等「写完这句」，马上答
     if (this.s.finished || this.s.phase === "waiting" || this.s.paused) {
       void this.safePoint();
@@ -970,9 +1023,9 @@ export class Player2 {
         this.goOffline("request");
       }
       data.state = "done";
-      data.a = "网断了，这个问题没发出去。连上以后再问一次。";
+      data.a = q.err ?? "网断了，这个问题没发出去。连上以后再问一次。";
       this.stage.addNote(step, data);
-      await this.say("网断了，这个问题没发出去。", this.qaCtl);
+      await this.say(q.err ?? "网断了，这个问题没发出去。", this.qaCtl);
       this.stage.showBrk(null);
       this.set({ chip: "" });
       return;

@@ -12,3 +12,16 @@ export const TIME_SCALE = (() => {
 })();
 
 export const TESTING = TIME_SCALE > 1;
+
+/**
+ * 测声音用（localStorage 的 teacher:testVoice）：测试时默认不出声；设成 wasm 时照常出声，并且直接用第 2 层（本地模型），
+ * 设成 real 时按真实的三层走。没设时是空的。
+ */
+export const TEST_VOICE = (() => {
+  try {
+    const v = window.localStorage.getItem("teacher:testVoice");
+    return TESTING && (v === "wasm" || v === "real") ? v : "";
+  } catch {
+    return "";
+  }
+})();

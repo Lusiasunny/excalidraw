@@ -2,7 +2,7 @@
  * 讲题 v2 讲完以后和以后再来的页（v2 文档 14–20 页），以及拍题时出问题的两页（21 页：一张照片几道题、不是能讲的题）。
  * 样子照原型 p14–p21；数字全由程序算（board-core/lesson/recap.ts、这里的 weekly）。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { judgeAnswer } from "../../../board-core/lesson/judge";
 import { fmtDuration, recapOf } from "../../../board-core/lesson/recap";
@@ -714,6 +714,9 @@ export function Similar(props: {
 
 type MineFilter = "all" | "数学" | "物理" | "化学" | "unfinished" | "notyet";
 
+/** 左滑露出的「删除」宽度 */
+const SWIPE_W = 84;
+
 export function Mine(props: {
   prefs: TPrefs;
   lessons: LessonSummary[] | null;
@@ -731,6 +734,15 @@ export function Mine(props: {
   const [sel, setSel] = useState<string | null>(null);
   const [pv, setPv] = useState<LessonDoc | null>(null);
   const [searching, setSearching] = useState(false);
+  // 手机上左滑一行露出「删除」（v2 文档 16 页）；同时只开一行
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ id: string; dx: number } | null>(null);
+  const touch = useRef<{
+    id: string;
+    x: number;
+    y: number;
+    h: boolean | null;
+  } | null>(null);
   const { lessons, progress } = props;
   const asks = props.asks ?? [];
   const notyet = new Set(
@@ -859,32 +871,134 @@ export function Mine(props: {
             ls.length ? (
               <div key={g}>
                 <div className="grp">{g}</div>
-                {ls.map((l) => (
-                  <a
-                    key={l.id}
-                    href={`/teacher?id=${l.id}`}
-                    className={`item${desk && l.id === selId ? " sel" : ""}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      if (desk) {
-                        setSel(l.id);
-                      } else {
-                        props.onOpen(l.id);
+                {ls.map((l) => {
+                  const canSwipe = !desk && !!props.onDelete;
+                  const dx =
+                    drag?.id === l.id
+                      ? drag.dx
+                      : swiped === l.id
+                      ? -SWIPE_W
+                      : 0;
+                  const row = (
+                    <a
+                      key={l.id}
+                      href={`/teacher?id=${l.id}`}
+                      className={`item${desk && l.id === selId ? " sel" : ""}`}
+                      style={
+                        canSwipe
+                          ? {
+                              transform: dx ? `translateX(${dx}px)` : undefined,
+                              transition:
+                                drag?.id === l.id ? "none" : undefined,
+                            }
+                          : undefined
                       }
-                    }}
-                    onDoubleClick={() => props.onOpen(l.id)}
-                  >
-                    <Thumb subject={l.subject} title={l.title} />
-                    <div className="tx">
-                      <div className="t">{listTitle(l.title)}</div>
-                      <div className="m">{meta(l)}</div>
+                      onTouchStart={
+                        canSwipe
+                          ? (e) => {
+                              const t = e.touches[0];
+                              touch.current = {
+                                id: l.id,
+                                x: t.clientX,
+                                y: t.clientY,
+                                h: null,
+                              };
+                            }
+                          : undefined
+                      }
+                      onTouchMove={
+                        canSwipe
+                          ? (e) => {
+                              const s = touch.current;
+                              if (!s || s.id !== l.id) {
+                                return;
+                              }
+                              const t = e.touches[0];
+                              const mx = t.clientX - s.x;
+                              const my = t.clientY - s.y;
+                              if (
+                                s.h === null &&
+                                Math.abs(mx) + Math.abs(my) > 8
+                              ) {
+                                s.h = Math.abs(mx) > Math.abs(my);
+                              }
+                              if (s.h) {
+                                const base = swiped === l.id ? -SWIPE_W : 0;
+                                setDrag({
+                                  id: l.id,
+                                  dx: Math.max(
+                                    -SWIPE_W - 20,
+                                    Math.min(0, base + mx),
+                                  ),
+                                });
+                              }
+                            }
+                          : undefined
+                      }
+                      onTouchEnd={
+                        canSwipe
+                          ? () => {
+                              const s = touch.current;
+                              touch.current = null;
+                              if (!s?.h) {
+                                return;
+                              }
+                              const d = drag?.id === l.id ? drag.dx : 0;
+                              setDrag(null);
+                              setSwiped(d < -SWIPE_W / 2 ? l.id : null);
+                            }
+                          : undefined
+                      }
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (swiped) {
+                          // 开着「删除」时点一下是收起，不是打开
+                          setSwiped(null);
+                          return;
+                        }
+                        if (desk) {
+                          setSel(l.id);
+                        } else {
+                          props.onOpen(l.id);
+                        }
+                      }}
+                      onDoubleClick={() => props.onOpen(l.id)}
+                    >
+                      <Thumb subject={l.subject} title={l.title} />
+                      <div className="tx">
+                        <div className="t">{listTitle(l.title)}</div>
+                        <div className="m">{meta(l)}</div>
+                      </div>
+                      <span
+                        className="go"
+                        dangerouslySetInnerHTML={html(PI.right)}
+                      />
+                    </a>
+                  );
+                  return canSwipe ? (
+                    <div key={l.id} className="sw-row">
+                      <button
+                        className="sw-del"
+                        tabIndex={swiped === l.id ? 0 : -1}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "删除这道题？题、板书和提问都会删掉。",
+                            )
+                          ) {
+                            props.onDelete!(l.id);
+                          }
+                          setSwiped(null);
+                        }}
+                      >
+                        删除
+                      </button>
+                      {row}
                     </div>
-                    <span
-                      className="go"
-                      dangerouslySetInnerHTML={html(PI.right)}
-                    />
-                  </a>
-                ))}
+                  ) : (
+                    row
+                  );
+                })}
               </div>
             ) : null,
           )}
@@ -1601,6 +1715,9 @@ export function Settings(props: {
   onChange: (p: Partial<TPrefs>) => void;
   onWipe: () => Promise<void>;
   onExport?: () => void;
+  /** 导出的进度、结果（导出完了写在这一行下面） */
+  exportNote?: string | null;
+  onVoice?: () => void;
   quotaLeft?: number | null;
 }) {
   const p = props.prefs;
@@ -1647,6 +1764,22 @@ export function Settings(props: {
                 onClick={() => props.onChange({ voice: !p.voice })}
               />
             </div>
+            {props.onVoice && (
+              <div
+                className="set set-voice"
+                onClick={props.onVoice}
+                style={{ cursor: "pointer" }}
+              >
+                <div className="tx">
+                  试听老师的声音
+                  <small>看这台设备放不放得出声、用的是哪一种声音</small>
+                </div>
+                <span
+                  className="muted"
+                  dangerouslySetInnerHTML={html(PI.right)}
+                />
+              </div>
+            )}
             <div className="set">
               <div className="tx">语速</div>
               <div className="seg">
@@ -1800,7 +1933,10 @@ export function Settings(props: {
                 style={{ cursor: "pointer" }}
               >
                 <div className="tx">
-                  导出我所有的题<small>每道题一张板书图片，打包下载</small>
+                  导出我所有的题
+                  <small>
+                    {props.exportNote ?? "每道题一张板书图片，打包下载"}
+                  </small>
                 </div>
                 <span
                   className="muted"

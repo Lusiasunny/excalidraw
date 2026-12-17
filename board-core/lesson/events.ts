@@ -41,6 +41,8 @@ export const EVENT_KINDS = {
   /** v2 讲题中断网、连上 */
   offline: "offline",
   online: "online",
+  /** v2 老师的声音换了一层（data.layer：local / loading / wasm / silent） */
+  voice: "voice",
 } as const;
 
 export type EventKind = keyof typeof EVENT_KINDS;

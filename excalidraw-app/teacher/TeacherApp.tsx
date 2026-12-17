@@ -41,6 +41,9 @@ import {
   cropPhoto,
 } from "./pages/flow";
 import { Home } from "./pages/home";
+import { VoicePage } from "./pages/voice";
+import { ExportAll } from "./exportAll";
+import { unlockAudio } from "./speaker";
 import { downscale, loadPhoto, savePhoto } from "./photo";
 
 import "./teacher2.scss";
@@ -152,7 +155,8 @@ type Page =
       autoSave?: boolean;
     }
   | { name: "summary"; id: string }
-  | { name: "similar"; id: string };
+  | { name: "similar"; id: string }
+  | { name: "voice" };
 
 const ID_RE = /^[a-z0-9]{12}$/;
 
@@ -171,6 +175,9 @@ export default function TeacherApp() {
   const [asks, setAsks] = useState<AskRecord[] | null>(null);
   const [full, setFull] = useState(isFull);
   const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
+  // 设置 →「导出我所有的题」：正在导出
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (invite && page.name === "set") {
@@ -271,6 +278,8 @@ export default function TeacherApp() {
       focus?: { step: number; again?: string },
       o: { replay?: boolean; autoSave?: boolean } = {},
     ) => {
+      // 这一下还在点击里：先解锁声音（iOS / 微信不在点击里建的播放器放不出声）
+      unlockAudio();
       try {
         const [r, list] = await Promise.all([
           api.get(id),
@@ -320,6 +329,8 @@ export default function TeacherApp() {
       void openSaved(id);
     } else if (invite && tab === "capture") {
       go({ name: "capture" });
+    } else if (invite && tab === "voice") {
+      go({ name: "voice" });
     } else if (
       invite &&
       (tab === "mine" || tab === "asks" || tab === "report" || tab === "set")
@@ -496,6 +507,7 @@ export default function TeacherApp() {
             })
           }
           onStart={(o) => {
+            unlockAudio();
             if (o.remember) {
               savePrefs({ defMode: o.mode });
             }
@@ -565,6 +577,16 @@ export default function TeacherApp() {
                   void openSaved(page.saved!.doc.id, undefined, {
                     replay: true,
                   })
+              : undefined
+          }
+          onDelete={
+            page.saved
+              ? () => {
+                  const id = page.saved!.doc.id;
+                  setLessons((l) => (l ?? []).filter((x) => x.id !== id));
+                  void api.del(id).catch(() => refresh());
+                  go({ name: "mine" });
+                }
               : undefined
           }
           onBack={() => {
@@ -657,24 +679,52 @@ export default function TeacherApp() {
           onOpen={(id) => void openSaved(id)}
         />
       );
-    case "set":
+    case "voice":
       return (
-        <Settings
+        <VoicePage
           prefs={prefs}
-          quotaLeft={quotaLeft}
           nav={nav}
           onShoot={() => go({ name: "capture" })}
-          onChange={savePrefs}
-          lessons={lessons}
-          onWipe={async () => {
-            await api.wipe();
-            wipeLocal();
-            setPrefsState(DEFAULT_PREFS);
-            setLessons([]);
-            setAsks([]);
-            go({ name: "welcome" });
-          }}
+          onBack={() => go({ name: "set" })}
         />
+      );
+    case "set":
+      return (
+        <>
+          <Settings
+            exportNote={exporting ? "正在导出……" : exportNote}
+            prefs={prefs}
+            quotaLeft={quotaLeft}
+            nav={nav}
+            onShoot={() => go({ name: "capture" })}
+            onChange={savePrefs}
+            onVoice={() => go({ name: "voice" })}
+            onExport={
+              lessons?.length && !exporting
+                ? () => setExporting(true)
+                : undefined
+            }
+            lessons={lessons}
+            onWipe={async () => {
+              await api.wipe();
+              wipeLocal();
+              setPrefsState(DEFAULT_PREFS);
+              setLessons([]);
+              setAsks([]);
+              go({ name: "welcome" });
+            }}
+          />
+          {exporting && lessons && (
+            <ExportAll
+              lessons={lessons}
+              prefs={prefs}
+              onDone={(m) => {
+                setExporting(false);
+                setExportNote(m);
+              }}
+            />
+          )}
+        </>
       );
     default:
       return (

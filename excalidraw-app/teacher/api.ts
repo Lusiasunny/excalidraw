@@ -170,6 +170,8 @@ export const api = {
       circled?: string;
       finished?: boolean;
       again?: string;
+      /** 加图问：一起发的一张图（data URL） */
+      image?: string;
     },
     signal?: AbortSignal,
   ) => post<AskReply>({ op: "ask", ...o }, signal),
