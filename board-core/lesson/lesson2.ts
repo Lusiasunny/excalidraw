@@ -342,3 +342,29 @@ export const stepTextsOf = (script: Script, problem: string): StepText[] => [
     lines: st.beats.flatMap((b) => [...b.write, b.say]).filter(Boolean),
   })),
 ];
+
+/** 板上、卡片上用鸿雷写的字：题目、读题、每一步、问、关键、易错、答案、作答（切字体小包用） */
+export const lessonTexts = (
+  script: Script,
+  problem: string,
+  work: string[] = [],
+): string[] => [
+  "读题",
+  problem,
+  ...work,
+  ...Object.values(script.answers).map(String),
+  ...(script.read ?? []).map((r) => r.text),
+  ...(script.readAsk
+    ? [script.readAsk.q, script.readAsk.a, script.readAsk.hint]
+    : []),
+  ...script.steps.flatMap((st) => [
+    st.title,
+    ...st.beats.flatMap((b) => [
+      ...b.write,
+      ...(b.ask ? [b.ask.q, b.ask.a, ...b.ask.alts, b.ask.hint] : []),
+      ...(b.key ? [b.key.t, b.key.d] : []),
+    ]),
+  ]),
+  ...(script.pitfalls ?? []).flatMap((p) => [p.name, p.wrong, p.rule]),
+  script.pitfall,
+];

@@ -2,6 +2,9 @@
  * 讲题后端的单测：模型换成假的（按提示词认出是识题、解题、画图还是问答，回实测录下来的真实输出），
  * 存储用内存版。真模型的全流程测试见《测试方案》第 5 节（scripts/teacher-live.mjs）。
  */
+import fs from "node:fs";
+import path from "node:path";
+
 import { REFERENCE } from "../../../board-core/figure/__fixtures__/reference.js";
 import recognized from "../../../board-core/lesson/__fixtures__/recognized.json";
 import scripts from "../../../board-core/lesson/__fixtures__/scripts.json";
@@ -11,7 +14,7 @@ import {
 } from "../../../board-core/lesson/answer.js";
 import { numericValue } from "../../../board-core/lesson/verify.js";
 import { buildFigure } from "../../../board-core/figure/index.js";
-import { handle } from "../../lesson.js";
+import { handle, handleGet } from "../../lesson.js";
 
 import { checkInvite, signInvite } from "./invite.js";
 import { callModels, ModelError } from "./models.js";
@@ -22,6 +25,10 @@ import type { LessonDoc } from "../../lesson.js";
 import type { Fetch, ModelEndpoint } from "./models.js";
 import type { PlanEvent, Recognized } from "./plan.js";
 
+const EXCALIFONT = path.resolve(
+  __dirname,
+  "../../../packages/excalidraw/fonts/Excalifont",
+);
 const R = recognized as unknown as Record<string, Recognized>;
 const S = scripts as Record<string, Record<string, string>>;
 const EP: ModelEndpoint = {
@@ -600,13 +607,11 @@ describe("POST /api/lesson", () => {
     const lesson = events[3].lesson as LessonDoc;
     expect(lesson.id).toMatch(/^[a-z0-9]{12}$/);
     expect(lesson.student).toBe("xiaoming");
-    // 板书上要写的汉字的笔画一起回来（「求」「斜」这类），不回整个字库
-    const glyphs = events[3].glyphs as Record<string, string>;
-    expect(Object.keys(glyphs).length).toBeGreaterThan(5);
-    expect(Object.keys(glyphs).length).toBeLessThan(300);
-    expect(glyphs[Object.keys(glyphs)[0]]).toMatch(
-      /^\d+,\d+( \d+,\d+)*(\|\d+,\d+( \d+,\d+)*)*$/,
+    // v2：带这道题的鸿雷小包地址（签过名），不再回笔画
+    expect(events[3].font).toMatch(
+      /^\/api\/lesson\?op=font&v=2\.001&c=.+&s=[\w-]{22}$/,
     );
+    expect(events[3].glyphs).toBeUndefined();
 
     const list = await (await s.call({ op: "list", invite: me })).json();
     expect(list.lessons).toEqual([
@@ -955,5 +960,36 @@ describe("POST /api/lesson", () => {
     expect(
       (await (await s.call({ op: "prefs", invite: other })).json()).prefs,
     ).toEqual({ name: "小红" });
+  });
+
+  it("v2 字体小包：签名对才切，永久缓存；改一个字 403；GET 别的 op 405", async () => {
+    const s = setup("M2");
+    const doc = await planM2(s);
+    const got = await (
+      await s.call({ op: "get", invite: me, id: doc.id })
+    ).json();
+    const url = got.font as string;
+    expect(decodeURIComponent(url)).toContain("斜");
+    // 测试用 Excalifont 的一块当字体（整个鸿雷不进 Git）
+    const shard = fs.readdirSync(EXCALIFONT)[0];
+    const fonts = {
+      load: async () =>
+        new Uint8Array(fs.readFileSync(`${EXCALIFONT}/${shard}`)),
+    };
+    const get = (u: string) =>
+      handleGet(new Request(`https://x.test${u}`), {
+        store: s.store,
+        env: ENV,
+        fonts,
+      });
+    const r = await get(url);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("font/woff2");
+    expect(r.headers.get("cache-control")).toContain("immutable");
+    const body = new Uint8Array(await r.arrayBuffer());
+    expect(String.fromCharCode(...body.slice(0, 4))).toBe("wOF2");
+    expect((await get(url.replace(/c=./, "c=X"))).status).toBe(403);
+    expect((await get(url.replace(/s=./, "s=A"))).status).toBe(403);
+    expect((await get("/api/lesson?op=list")).status).toBe(405);
   });
 });

@@ -9,6 +9,7 @@
  * | asks | 提问记录：列表、加一条（老师问你）、标懂了 / 还没懂 | 邀请口令 |
  * | prefs | 读、写设置 | 邀请口令 |
  * | wipe | 删除这个学生的全部记录 | 邀请口令 |
+ * | GET ?op=font | 鸿雷板书小包（woff2）；地址由服务端签名，永久缓存 | 签名 |
  * | events | 记录事件（批量） | 邀请口令 |
  * | list / get | 我的题、某道题（附板书用到的汉字笔画） | 邀请口令 |
  * | report | 我的学习报告 | 邀请口令 |
@@ -25,7 +26,11 @@ import { z } from "zod";
 import { buildFigure } from "../board-core/figure/index.js";
 import { identifyStep, stepFromModel } from "../board-core/lesson/identify.js";
 import { isGiveUp, judgeAnswer } from "../board-core/lesson/judge.js";
-import { stepTextsOf } from "../board-core/lesson/lesson2.js";
+import {
+  handScript,
+  lessonTexts,
+  stepTextsOf,
+} from "../board-core/lesson/lesson2.js";
 import {
   looksOffTopic,
   OFF_TOPIC_SAY,
@@ -34,6 +39,16 @@ import {
 
 import { clientForKey } from "./_lib/auth.js";
 import { boardText, glyphsFor } from "./_lib/teacher/glyphs.js";
+import {
+  BASE_CHARS,
+  BOARD_FONT_VERSION,
+  checkFontSig,
+  fontChars,
+  fontUrl,
+  MAX_FONT_CHARS,
+  redisFontSource,
+  subsetBoardFont,
+} from "./_lib/teacher/fontpack.js";
 import { checkInvite, inviteSecret } from "./_lib/teacher/invite.js";
 import {
   callModels,
@@ -52,6 +67,7 @@ import { cnDate, DAY_QUOTA, redisTeacherStore } from "./_lib/teacher/store.js";
 import type { Anchor } from "../board-core/figure/types.js";
 import type { IdentifyHow } from "../board-core/lesson/identify.js";
 import type { Ask } from "../board-core/lesson/script.js";
+import type { FontSource } from "./_lib/teacher/fontpack.js";
 import type { Fetch } from "./_lib/teacher/models.js";
 import type {
   Glyphs,
@@ -327,13 +343,98 @@ export interface Deps {
   store: TeacherStore;
   env: Record<string, string | undefined>;
   fetchImpl?: Fetch;
+  fonts?: FontSource;
 }
+
+/** 这道题的鸿雷小包地址（v1.0 的旧题先把 LaTeX 改成手写写法再算字） */
+const lessonFont = (doc: LessonDoc, secret: string) => {
+  if (doc.v !== 2) {
+    handScript(doc.script);
+  }
+  const chars = fontChars(
+    BASE_CHARS,
+    ...lessonTexts(
+      doc.script,
+      doc.problem.text,
+      (doc.problem.work ?? []).map((w) => w.text),
+    ),
+  );
+  return { url: fontUrl(secret, chars), chars };
+};
+
+/** 回答里出现了这道题小包里没有的字：再切一个只含这些字的小包 */
+const extraFont = (doc: LessonDoc, secret: string, texts: string[]) => {
+  const have = new Set(lessonFont(doc, secret).chars);
+  const more = [...fontChars(...texts)].filter((c) => !have.has(c)).join("");
+  return more ? fontUrl(secret, more) : null;
+};
 
 // ─────────────────────────── 入口 ───────────────────────────
 
 export async function POST(request: Request) {
   return handle(request, { store: redisTeacherStore, env: process.env });
 }
+
+export async function GET(request: Request) {
+  return handleGet(request, {
+    store: redisTeacherStore,
+    env: process.env,
+    fonts: redisFontSource,
+  });
+}
+
+/** GET 只认 op=font（签名的小包地址），别的 405 */
+export const handleGet = async (
+  request: Request,
+  deps: Deps,
+): Promise<Response> => {
+  const u = new URL(request.url);
+  if (u.searchParams.get("op") !== "font") {
+    return fail(405, "method_not_allowed", "只接受 POST");
+  }
+  const v = u.searchParams.get("v") ?? "";
+  const chars = u.searchParams.get("c") ?? "";
+  const sig = u.searchParams.get("s") ?? "";
+  const secret = inviteSecret(deps.env);
+  if (!secret) {
+    return fail(503, "teacher_closed", "讲题还没有开放");
+  }
+  if (
+    v !== BOARD_FONT_VERSION ||
+    !chars ||
+    [...chars].length > MAX_FONT_CHARS ||
+    !checkFontSig(secret, v, chars, sig)
+  ) {
+    return fail(403, "bad_font_url", "字体地址不对");
+  }
+  const t0 = Date.now();
+  try {
+    const woff2 = await subsetBoardFont(
+      deps.fonts ?? redisFontSource,
+      v,
+      chars,
+    );
+    if (!woff2) {
+      return fail(503, "font_missing", "字体还没上传");
+    }
+    console.info(
+      `[lesson] font ${[...chars].length} chars ${woff2.length} B in ${
+        Date.now() - t0
+      }ms`,
+    );
+    return new Response(woff2, {
+      headers: {
+        "Content-Type": "font/woff2",
+        "Cache-Control":
+          "public, max-age=31536000, s-maxage=31536000, immutable",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  } catch (e) {
+    console.error(`[lesson] font failed: ${errKind(e)}`);
+    return fail(503, "font_failed", "字体暂时切不出来");
+  }
+};
 
 export const handle = async (
   request: Request,
@@ -468,6 +569,7 @@ const route = async (
         ep,
         deadline,
         request.signal,
+        secret,
       );
     }
 
@@ -574,7 +676,8 @@ const route = async (
         };
         await store.addAsk(student, rec);
       }
-      return ok({ answer, step, how, id, model: r.model, ms: r.ms });
+      const fontMore = extraFont(doc, secret, [body.question, ...answer.card]);
+      return ok({ answer, step, how, id, fontMore, model: r.model, ms: r.ms });
     }
 
     case "judge": {
@@ -744,7 +847,11 @@ const route = async (
       if (!doc || doc.student !== student) {
         return fail(404, "not_found", "找不到这道题");
       }
-      return ok({ lesson: doc, glyphs: glyphsFor(boardText(doc.script)) });
+      return ok({
+        lesson: doc,
+        font: lessonFont(doc, secret).url,
+        glyphs: doc.v === 2 ? undefined : glyphsFor(boardText(doc.script)),
+      });
     }
 
     case "report": {
@@ -774,6 +881,7 @@ const planStream = (
   ep: NonNullable<ReturnType<typeof teacherEndpoint>>,
   deadline: number,
   signal: AbortSignal,
+  secret: string,
 ) => {
   const encoder = new TextEncoder();
   let closed = false;
@@ -792,7 +900,7 @@ const planStream = (
       const emit = (
         e:
           | PlanEvent
-          | { type: "done"; lesson: LessonDoc; glyphs: Glyphs }
+          | { type: "done"; lesson: LessonDoc; font: string; glyphs?: Glyphs }
           | { type: "error"; message: string },
       ) => send(`data: ${JSON.stringify(e)}\n\n`);
       // 备课要 15–60 秒，中间可能很久没有事件：每 10 秒发一个注释行，免得手机网络或代理掐断空闲连接
@@ -828,11 +936,7 @@ const planStream = (
             plan.confidence
           } steps=${plan.script.steps.length}`,
         );
-        emit({
-          type: "done",
-          lesson: doc,
-          glyphs: glyphsFor(boardText(doc.script)),
-        });
+        emit({ type: "done", lesson: doc, font: lessonFont(doc, secret).url });
       } catch (e) {
         console.error(
           `[lesson] plan failed in ${Date.now() - t0}ms: ${errKind(e)}`,

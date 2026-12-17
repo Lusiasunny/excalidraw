@@ -291,7 +291,7 @@ export class Player {
     } else if (e.type === "figure") {
       this.showFigure(e.figure);
     } else if (e.type === "done") {
-      this.setLesson(e.lesson, e.glyphs);
+      this.setLesson(e.lesson, e.glyphs ?? {});
     } else if (e.type === "error") {
       this.planFailed(new Error(e.message));
     }

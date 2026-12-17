@@ -75,7 +75,7 @@ export type PlanEvent =
 
 export type PlanStreamEvent =
   | PlanEvent
-  | { type: "done"; lesson: LessonDoc; glyphs: Glyphs }
+  | { type: "done"; lesson: LessonDoc; font: string; glyphs?: Glyphs }
   | { type: "error"; message: string };
 
 /** 「我的题」列表里一项 */
