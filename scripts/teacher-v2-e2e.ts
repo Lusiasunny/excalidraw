@@ -11,6 +11,7 @@
  */
 /* eslint-disable no-console */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { chromium } from "playwright";
@@ -45,6 +46,24 @@ const TEACH = (process.argv[5] ?? "teach") as "teach" | "qa";
 /** 第 6 个参数 voice：讲题照常出声，直接用第 2 层（本地模型），讲完查真的是模型说的 */
 const VOICE = process.argv[6] === "voice";
 const SPEED = Number(process.env.SPEED ?? 6);
+/**
+ * LIVE=1：真模型，BASE 指向预览部署，不拦请求。邀请口令用 TEACHER_SECRET_FILE（默认
+ * ~/.config/openlabs/vscode_access_key）签，不打印；学生名 e2e-v2<题号><d|p>-<月日>。
+ * 预览有登录保护：用 `vercel env run -- …` 跑，只给 BASE 这个域名的请求加 x-vercel-trusted-oidc-idp-token。
+ * 听音页要下 126 MB，只在 LIVE_VOICE（默认 M1）这几道题上试，省流量。
+ */
+const LIVE = process.env.LIVE === "1";
+const LIVE_VOICE = (process.env.LIVE_VOICE ?? "M1").split(",");
+const liveSecret = () =>
+  fs
+    .readFileSync(
+      process.env.TEACHER_SECRET_FILE ??
+        path.join(os.homedir(), ".config/openlabs/vscode_access_key"),
+      "utf8",
+    )
+    .trim();
+/** 慢的地方（真模型）放宽多少倍 */
+const SLOW = LIVE ? 3 : 1;
 const FONT = path.resolve(
   process.env.FONT ?? "../../AI带学/讲题版/字体/honglei-board.woff2",
 );
@@ -257,8 +276,11 @@ const run = async (id: string, mode: string): Promise<Result> => {
     calls: [],
   };
   const store = memoryTeacherStore();
-  const student = `e2e-ui2${id.toLowerCase()}${mode === "phone" ? "p" : "d"}`;
-  const invite = signInvite(student, SECRET);
+  const day = new Date().toISOString().slice(5, 10).replace("-", "");
+  const student = LIVE
+    ? `e2e-v2${id.toLowerCase()}${mode === "phone" ? "p" : "d"}-${day}`
+    : `e2e-ui2${id.toLowerCase()}${mode === "phone" ? "p" : "d"}`;
+  const invite = signInvite(student, LIVE ? liveSecret() : SECRET);
   const phone = mode === "phone";
   const browser = await chromium.launch({
     args: ["--autoplay-policy=no-user-gesture-required"],
@@ -318,7 +340,46 @@ const run = async (id: string, mode: string): Promise<Result> => {
     }
   });
   const fetchImpl = fakeModels(id, res.calls);
+  const oidc = process.env.VERCEL_OIDC_TOKEN;
+  if (LIVE && oidc && BASE.includes(".vercel.app")) {
+    const origin = new URL(BASE).origin;
+    await ctx.route(
+      (url) => url.origin === origin,
+      (route) =>
+        route.continue({
+          headers: {
+            ...route.request().headers(),
+            "x-vercel-trusted-oidc-idp-token": oidc,
+          },
+        }),
+    );
+  }
+  if (LIVE) {
+    page.on("request", (req) => {
+      const raw = req.postData() ?? "";
+      if (!req.url().includes("/api/lesson") || !raw.includes('"op":"')) {
+        return;
+      }
+      try {
+        const b = JSON.parse(raw) as {
+          op: string;
+          image?: string;
+          events?: { kind: string }[];
+        };
+        if (b.op === "events") {
+          b.events?.forEach((e) => res.events.push(e.kind));
+        } else {
+          res.calls.push(b.op === "ask" && b.image ? "askimg" : b.op);
+        }
+      } catch {
+        // 不是 JSON
+      }
+    });
+  }
   await page.route("**/api/lesson**", async (route) => {
+    if (LIVE) {
+      return route.fallback();
+    }
     const req = route.request();
     const out =
       req.method() === "GET"
@@ -406,7 +467,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await sleep(500);
     await shot("05");
     // 06 题目对吗
-    await page.getByText("题目对吗？").waitFor({ timeout: 30_000 });
+    await page.getByText("题目对吗？").waitFor({ timeout: 30_000 * SLOW });
     res.ms.recognized = Date.now() - tUp;
     await page
       .locator(".pg-06 .figbox svg")
@@ -453,8 +514,8 @@ const run = async (id: string, mode: string): Promise<Result> => {
     let offTested = false;
     let lastWait = "";
     for (;;) {
-      if (Date.now() - tStart > 240_000) {
-        res.errors.push("讲题超过 4 分钟没讲完");
+      if (Date.now() - tStart > 240_000 * (LIVE ? 2 : 1)) {
+        res.errors.push(`讲题超过 ${LIVE ? 8 : 4} 分钟没讲完`);
         break;
       }
       const st = await state(page);
@@ -532,7 +593,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
             /为什么 ?AB ?是 ?10/.test((n as HTMLElement).innerText),
           );
         await page
-          .waitForFunction(mine, null, { timeout: 30_000 })
+          .waitForFunction(mine, null, { timeout: 30_000 * SLOW })
           .catch(() => res.errors.push("你问没出卡"));
         res.ms.askCard = Date.now() - tAsk;
         await page
@@ -544,7 +605,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
                 )
                 ?.querySelector(".fb"),
             null,
-            { timeout: 30_000 },
+            { timeout: 30_000 * SLOW },
           )
           .catch(() => res.errors.push("你问卡没写完"));
         if (!shot09) {
@@ -665,7 +726,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .waitForFunction(
         () => document.querySelectorAll(".nt.ty-you .fb").length >= 2,
         null,
-        { timeout: 30_000 },
+        { timeout: 30_000 * SLOW },
       )
       .catch(() => res.errors.push("讲完再问没出卡"));
     await sleep(1500);
@@ -697,7 +758,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
               );
             },
             before,
-            { timeout: 30_000 },
+            { timeout: 30_000 * SLOW },
           )
           .then(
             () => true,
@@ -800,7 +861,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
               );
             },
             before,
-            { timeout: 20_000 },
+            { timeout: 20_000 * SLOW },
           )
           .catch(() => res.errors.push("「这步可能讲错了」没出重算的卡"));
         await sleep(1500);
@@ -842,7 +903,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await shot("14");
     // 15 同类题
     await click(/做一道同类题/);
-    await page.getByText("你的答案").waitFor({ timeout: 15_000 });
+    await page.getByText("你的答案").waitFor({ timeout: 15_000 * SLOW });
     await page.locator(".pg-15 input.field").fill("CD = 60/13");
     await page.locator(".pg-15 input.field").press("Enter");
     await page
@@ -1010,32 +1071,37 @@ const run = async (id: string, mode: string): Promise<Result> => {
     await sleep(400);
     await shot("20");
     // 20 设置 → 试听老师的声音（听音页）：第 2 层下载、合成、播放一句
-    await page.locator(".set-voice").click();
-    await page
-      .getByRole("heading", { name: "老师的声音" })
-      .waitFor({ timeout: 5000 });
-    await page.locator(".vl-l2 .btn").click();
-    const heard = await page
-      .locator('.vl-l2-res[data-msg="放完了"]')
-      .waitFor({ timeout: 90_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    const l2 = await page.locator(".vl-l2-res").evaluate((e) => ({
-      ...(e as HTMLElement).dataset,
-    }));
-    res.voicePage = l2;
-    if (!heard || l2.ok !== "true") {
-      res.errors.push(`听音页第 2 层没放出来：${JSON.stringify(l2)}`);
-    }
-    await sleep(300);
-    await shot("20v");
-    if (!phone) {
-      await page.locator(".hdr .rb").first().click();
+    const listen = !(LIVE && !LIVE_VOICE.includes(id));
+    if (listen) {
+      await page.locator(".set-voice").click();
       await page
-        .getByRole("heading", { name: "设置" })
+        .getByRole("heading", { name: "老师的声音" })
         .waitFor({ timeout: 5000 });
+      await page.locator(".vl-l2 .btn").click();
+      const heard = await page
+        .locator('.vl-l2-res[data-msg="放完了"]')
+        .waitFor({ timeout: 90_000 * SLOW })
+        .then(
+          () => true,
+          () => false,
+        );
+      const l2 = await page.locator(".vl-l2-res").evaluate((e) => ({
+        ...(e as HTMLElement).dataset,
+      }));
+      res.voicePage = l2;
+      if (!heard || l2.ok !== "true") {
+        res.errors.push(`听音页第 2 层没放出来：${JSON.stringify(l2)}`);
+      }
+      await sleep(300);
+      await shot("20v");
+    }
+    if (!phone) {
+      if (listen) {
+        await page.locator(".hdr .rb").first().click();
+        await page
+          .getByRole("heading", { name: "设置" })
+          .waitFor({ timeout: 5000 });
+      }
       const zipDl = page
         .waitForEvent("download", { timeout: 90_000 })
         .catch(() => null);

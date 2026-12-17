@@ -14,7 +14,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 
 import hbWasm from "../../../packages/excalidraw/subset/harfbuzz/harfbuzz-wasm.js";
-import loadWoff2 from "../../../packages/excalidraw/subset/woff2/woff2-loader.js";
+
+import { loadWoff2 } from "./woff2.js";
 
 export const BOARD_FONT_VERSION = "2.001";
 export const BOARD_FONT_FAMILY = "Honglei Board";
