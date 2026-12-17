@@ -325,23 +325,28 @@ export const finishScript = (script: Script, problem: string): string[] => {
 };
 
 /**
- * 认步骤用的每一步的字（identify.ts 的 StepText）：第 0 步是读题（题干 + 读题的条件），
- * 之后每一步是标题、词、板书和说的话。v1.0 的旧脚本没有 read、words 也能用。
+ * 认步骤用的每一步的字（identify.ts 的 StepText）：第 0 步是读题（题干的条件 + 读题的条件，
+ * 不含小问：照着小问的字问，是在问怎么解那一问），之后每一步是标题、词、板书和说的话。
+ * v1.0 的旧脚本没有 read、words 也能用。
  */
-export const stepTextsOf = (script: Script, problem: string): StepText[] => [
-  {
-    step: 0,
-    title: "读题",
-    words: (script.read ?? []).map((r) => r.text),
-    lines: [problem],
-  },
-  ...script.steps.map((st, i) => ({
-    step: i + 1,
-    title: st.title,
-    words: st.words ?? [],
-    lines: st.beats.flatMap((b) => [...b.write, b.say]).filter(Boolean),
-  })),
-];
+export const stepTextsOf = (script: Script, problem: string): StepText[] => {
+  const isAsk = (t: string) => QUESTION.test(t) || /[（(]\s*\d\s*[)）]/.test(t);
+  const { conds } = splitProblem(problem);
+  return [
+    {
+      step: 0,
+      title: "读题",
+      words: (script.read ?? []).map((r) => r.text).filter((t) => !isAsk(t)),
+      lines: conds.length ? conds : [problem],
+    },
+    ...script.steps.map((st, i) => ({
+      step: i + 1,
+      title: st.title,
+      words: st.words ?? [],
+      lines: st.beats.flatMap((b) => [...b.write, b.say]).filter(Boolean),
+    })),
+  ];
+};
 
 /** 板上、卡片上用鸿雷写的字：题目、读题、每一步、问、关键、易错、答案、作答（切字体小包用） */
 export const lessonTexts = (

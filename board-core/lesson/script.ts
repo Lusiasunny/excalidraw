@@ -129,6 +129,61 @@ export const REPEAT_LIMIT = 4;
 const PLACEHOLDER =
   /^(第\s*\d+\s*问的最终答案|这一步的小标题|一句话|老师说的一句话.*|黑板上的一行.*|……|\.\.\.|下一句……|动作 名字.*)$/;
 
+/**
+ * 「写」里照抄提示词、给自己写的批注（12-17 录的真实输出）：
+ * 「（板书）澄清石灰水变浑浊」「AB = 6（板书）」「答对以后老师写出的那一行：CaCO₃ + …」「（确认后写）」「（无额外书写，因已板书）」
+ */
+const STAGE = /图中|标出|标上|画出|画上|画|示意|板书|符号/;
+
+/** 整行被一对全角括号包住（「（（……））」「（在 Rt△ABC 中……= 6）」）：去掉外面的括号 */
+const unwrapLine = (t: string) => {
+  let x = t;
+  for (let k = 0; k < 2 && x.startsWith("（") && x.endsWith("）"); k++) {
+    const inner = x.slice(1, -1);
+    // 里面的括号要配得上，才说明外面这一对包的是整行
+    let depth = 0;
+    let ok = true;
+    for (const ch of inner) {
+      depth += ch === "（" ? 1 : ch === "）" ? -1 : 0;
+      if (depth < 0) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok || depth !== 0 || !/[=＝]/.test(inner)) {
+      break;
+    }
+    x = inner.trim();
+  }
+  return x;
+};
+
+export const cleanWrite = (v: string) => {
+  let t = v
+    .trim()
+    .replace(/^答对(?:以|之)?后老师写(?:出)?的那一行\s*[：:]\s*/, "")
+    .replace(/^[（(]\s*板书\s*[）)]\s*/, "")
+    .replace(/\s*[（(]\s*板书[^（()）]*[）)]\s*$/, "")
+    .trim();
+  if (
+    /^[（(][^（()）]*(?:确认后写|无额外书写|已板书|不写|略)[^（()）]*[）)]$/.test(
+      t,
+    )
+  ) {
+    return "";
+  }
+  // 开头、结尾给自己的动作说明：「（在图中标∠ACB 为直角符号）∠ACB = 90°」「长颈漏斗下端液面以下（画液面示意）」
+  const lead = /^[（(]([^（()）]*)[）)]\s*(?=\S)/.exec(t);
+  if (lead && STAGE.test(lead[1]) && !/[=＝]/.test(lead[1])) {
+    t = t.slice(lead[0].length);
+  }
+  const tail = /\s*[（(]([^（()）]*)[）)]$/.exec(t);
+  if (tail && tail.index > 0 && STAGE.test(tail[1]) && !/[=＝]/.test(tail[1])) {
+    t = t.slice(0, tail.index);
+  }
+  return unwrapLine(t.trim());
+};
+
 const SAY_MAX = 60;
 
 /** 一句话太长时按标点切开（不在数字、字母中间切） */
@@ -356,7 +411,10 @@ const parseOne = (lines: string[]): Script => {
       s.readAsk ||= parseAsk(val);
     } else if (tag.startsWith("第")) {
       // 模型照抄了格式说明：「第1步：小标题：求斜边AB」
-      const title = val.replace(/^(?:这一步的)?(?:小标题|标题)\s*[：:]\s*/, "");
+      const title = val.replace(
+        /^(?:这一步的)?(?:小标题|标题)\s*[：: ]\s*/,
+        "",
+      );
       step = { title: PLACEHOLDER.test(title) ? "" : title, beats: [] };
       s.steps.push(step);
       beat = null;
@@ -398,7 +456,10 @@ const parseOne = (lines: string[]): Script => {
         step.beats.push(beat);
       }
     } else if (tag === "写") {
-      if (!val) {
+      const w = cleanWrite(val);
+      const prev = step?.beats.flatMap((b) => b.write).pop();
+      // 空的、和上一行一模一样的（模型写了两遍）不要
+      if (!w || (prev && prev.replace(/\s+/g, "") === w.replace(/\s+/g, ""))) {
         continue;
       }
       if (!beat) {
@@ -409,7 +470,7 @@ const parseOne = (lines: string[]): Script => {
         beat = { say: "", write: [], marks: [] };
         step.beats.push(beat);
       }
-      beat.write.push(val);
+      beat.write.push(w);
     } else if (tag === "标") {
       const mks = parseMarks(val);
       if (beat && mks.length) {

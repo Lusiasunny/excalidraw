@@ -1,14 +1,19 @@
 /**
- * v2 页面用到的纯函数：答题报告（recap）、作答对照的补充、问答模式造的问、读题自动标注、小标题清理。
+ * v2 页面用到的纯函数：答题报告（recap）、作答对照的补充、问答模式造的问、读题自动标注、小标题清理、
+ * 板书清理、认步骤的测试集。
  */
 import { describe, expect, it } from "vitest";
 
+import idSet from "./__fixtures__/identify-50.json";
+import problems from "./__fixtures__/problems.json";
 import scriptsV2 from "./__fixtures__/scripts-v2.json";
 
+import { identifyStep, normText, tokensOf } from "./identify";
+import { finishScript, stepTextsOf } from "./lesson2";
 import { readAutoMarks } from "./marks";
 import { qaAsk } from "./qa";
 import { fmtDuration, methodOf, recapOf } from "./recap";
-import { parseScript } from "./script";
+import { cleanWrite, parseScript } from "./script";
 import { askedQty, matchWork } from "./work";
 
 import type { LessonDoc } from "./doc";
@@ -218,5 +223,83 @@ describe("答题报告", () => {
     const s = parseScript((scriptsV2 as { r1: Record<string, string> }).r1.M2);
     expect(methodOf(s)).toBe("面积法");
     expect(methodOf(parseScript("第1步：求 x\n写：x = 1\n"))).toBeUndefined();
+  });
+});
+
+describe("板书清理（cleanWrite）", () => {
+  it("去掉给自己的说明，留下式子", () => {
+    expect(cleanWrite("答对以后老师写出的那一行：AB = 10")).toBe("AB = 10");
+    expect(cleanWrite("（板书）CD = 4.8")).toBe("CD = 4.8");
+    expect(cleanWrite("U₁ = 2 V（板书在右侧）")).toBe("U₁ = 2 V");
+    expect(cleanWrite("（确认后写）")).toBe("");
+    expect(cleanWrite("（无额外书写）")).toBe("");
+    expect(cleanWrite("（在图中标∠ACB 为直角符号）∠ACB = 90°")).toBe(
+      "∠ACB = 90°",
+    );
+    expect(cleanWrite("长颈漏斗下端液面以下（画液面示意）")).toBe(
+      "长颈漏斗下端液面以下",
+    );
+  });
+  it("带等号的括号是内容，不删", () => {
+    expect(cleanWrite("（代入A点）0 = (-1)² + b×(-1) + c")).toBe(
+      "（代入A点）0 = (-1)² + b×(-1) + c",
+    );
+    expect(cleanWrite("（（AB = √(6² + 8²) = 10））")).toBe(
+      "AB = √(6² + 8²) = 10",
+    );
+  });
+});
+
+describe("认步骤（关键词层）", () => {
+  it("口语写法统一", () => {
+    expect(normText("负二分之一")).toBe("-½");
+    expect(normText("三分之二")).toBe("2/3");
+    expect(normText("（1/2）×2×4")).toBe("½×2×4");
+    expect(normText("把 A 点代进去")).toBe("把 A 点代入");
+    expect(normText("等于30厘米")).toBe("等于30cm");
+  });
+  it("小写变量、下标、化学式也是记号", () => {
+    const t = tokensOf("k 为什么是 -½，U₁ 和 R₁，CaCO₃");
+    expect(t).toEqual(expect.arrayContaining(["k", "½", "U₁", "R₁", "CaCO₃"]));
+    expect(tokensOf("30 cm")).not.toContain("c");
+  });
+  type Item = { id: string; cur: number; fin: boolean; q: string; exp: number };
+  const run = (items: Item[]) =>
+    items.map((it) => {
+      const raw = (scriptsV2.r1 as Record<string, string>)[it.id];
+      const text = (problems as Record<string, { text: string }>)[it.id].text;
+      const s = parseScript(raw);
+      finishScript(s, text);
+      const f = identifyStep({
+        question: it.q,
+        steps: stepTextsOf(s, text),
+        current: it.cur,
+        finished: it.fin,
+      });
+      return {
+        ok: (f?.step ?? it.cur) === it.exp,
+        sure: !!f,
+        right: f?.step === it.exp,
+      };
+    });
+  it("测试集 70 问（不调模型）认对 ≥ 90%，认出来的都对", () => {
+    const all = run([...idSet.items, ...idSet.holdout]);
+    const ok = all.filter((r) => r.ok).length;
+    expect(ok / all.length).toBeGreaterThanOrEqual(0.9);
+    // 规则认出来的会盖过模型，不能错
+    expect(all.filter((r) => r.sure && !r.right)).toEqual([]);
+  });
+  it("照着小问的字问，不算读题", () => {
+    const raw = (scriptsV2.r1 as Record<string, string>).C1;
+    const text = problems.C1.text;
+    const s = parseScript(raw);
+    finishScript(s, text);
+    const f = identifyStep({
+      question: "为什么先撤导管再熄灭酒精灯",
+      steps: stepTextsOf(s, text),
+      current: 4,
+      finished: true,
+    });
+    expect(f?.step).not.toBe(0);
   });
 });
