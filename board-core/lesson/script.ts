@@ -163,7 +163,12 @@ const unwrapLine = (t: string) => {
 export const cleanWrite = (v: string) => {
   let t = v
     .trim()
-    .replace(/^答对(?:以|之)?后老师写(?:出)?的那一行\s*[：:]\s*/, "")
+    // 「答对以后老师写出的那一行：」「答对后写“…”」（12-18 预览 P2）
+    .replace(
+      /^答对了?(?:以|之)?后(?:老师)?再?写(?:出|上)?(?:的那一行)?\s*[：:]?\s*/,
+      "",
+    )
+    .replace(/^[“「"]([^“”「」"]*)[”」"]?$/, "$1")
     .replace(/^[（(]\s*板书\s*[）)]\s*/, "")
     .replace(/\s*[（(]\s*板书[^（()）]*[）)]\s*$/, "")
     .trim();
@@ -642,7 +647,10 @@ export const parseAsk = (val: string): Ask | null => {
   return {
     q,
     a,
-    alts: [...new Set([...alts, ...extra])].filter((x) => x && x !== a),
+    // 「也算对的写法」里写了错的（「向下倾斜不对」「垂直地面不对」，12-18 预览 P2）：不要
+    alts: [...new Set([...alts, ...extra])].filter(
+      (x) => x && x !== a && !/不对|错误|是错的|[×✗]/.test(x),
+    ),
     hint,
     smaller,
   };

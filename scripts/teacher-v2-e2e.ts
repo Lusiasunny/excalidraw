@@ -1035,6 +1035,9 @@ const run = async (id: string, mode: string): Promise<Result> => {
           (p, q) =>
             Number(/=/.test(q.text ?? "")) - Number(/=/.test(p.text ?? "")),
         );
+      if (!lines.length) {
+        return "none" as const;
+      }
       for (const b of lines.slice(0, 8)) {
         await t.stage.look(b.id, true);
         await new Promise((r) => setTimeout(r, 700));
@@ -1049,8 +1052,11 @@ const run = async (id: string, mode: string): Promise<Result> => {
       }
       return null;
     });
-    if (!pt) {
-      res.errors.push("长按：板上没找到式子");
+    if (pt === "none") {
+      // 模型这一课一行「写」都没有（12-18 预览 P2 手机：画图题只有标题、问和图上的标）：长按测不了
+      res.notes.push("这一课板上没有写字的行，长按没测");
+    } else if (!pt) {
+      res.errors.push("长按：板上的式子都被挡住了");
     } else {
       const before = await page.locator(".nt.ty-you").count();
       await page.mouse.move(pt.x, pt.y);

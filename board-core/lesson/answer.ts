@@ -21,9 +21,9 @@ export interface Answer {
   offTopic: boolean;
 }
 
-// 行首可以带列表符号（「- 卡：」「1. 卡：」）
+// 行首可以带列表符号、引用、标题（「- 卡：」「1. 卡：」「> 卡：」「### 卡：」）
 const TAG =
-  /^\s*(?:[-*·•]\s*|\d+\s*[.、)）]\s*)?(?:\*\*)?\s*(说|卡|标)\s*(?:\*\*)?\s*[：:]\s*(.*)$/;
+  /^\s*(?:[>#]+\s*|[-*·•]\s*|\d+\s*[.、)）]\s*)?(?:\*\*)?\s*(说|卡|标)\s*(?:\*\*)?\s*[：:]\s*(.*)$/;
 /** 重复的标签（「卡：卡：…」「说：卡：…」） */
 const MORE_TAGS = /^(?:(?:\*\*)?\s*(?:说|卡|标)\s*(?:\*\*)?\s*[：:]\s*)+/;
 
@@ -44,7 +44,7 @@ export const parseAnswer = (
     "\n",
   );
   for (const raw of lines.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = raw.replace(/[\u200b\ufeff]/g, "").trim();
     if (!line) {
       continue;
     }
@@ -54,7 +54,7 @@ export const parseAnswer = (
     }
     const m = TAG.exec(line);
     if (!m) {
-      loose.push(line.replace(/^[-*·]\s*/, ""));
+      loose.push(line.replace(/^[-*·]\s*/, "").replace(MORE_TAGS, ""));
       continue;
     }
     const val = m[2]

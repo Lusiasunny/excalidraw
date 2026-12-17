@@ -542,6 +542,10 @@ describe("打断提问的回答", () => {
     expect(a.say).toEqual(["OA 和 OB 是两条直角边。"]);
     expect(a.card).toEqual(["S = OA×OB÷2", "OA = 2，OB = 4"]);
     expect(parseAnswer("**卡**：AB = 10").card).toEqual(["AB = 10"]);
+    expect(parseAnswer("> 卡：重心在几何中心").card).toEqual([
+      "重心在几何中心",
+    ]);
+    expect(parseAnswer("\u200b卡：竖直向下").card).toEqual(["竖直向下"]);
   });
   it("没按格式写：整段当「说」，卡片用第一句", () => {
     const a = parseAnswer(

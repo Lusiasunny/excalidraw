@@ -234,6 +234,13 @@ describe("答题报告", () => {
 describe("板书清理（cleanWrite）", () => {
   it("去掉给自己的说明，留下式子", () => {
     expect(cleanWrite("答对以后老师写出的那一行：AB = 10")).toBe("AB = 10");
+    expect(cleanWrite("答对后写“重力 G：作用在重心，竖直向下")).toBe(
+      "重力 G：作用在重心，竖直向下",
+    );
+    expect(cleanWrite("答对后写“F 垂直斜面向上”")).toBe("F 垂直斜面向上");
+    expect(cleanWrite("答对后写：支持力F作用在接触面")).toBe(
+      "支持力F作用在接触面",
+    );
     expect(cleanWrite("（板书）CD = 4.8")).toBe("CD = 4.8");
     expect(cleanWrite("U₁ = 2 V（板书在右侧）")).toBe("U₁ = 2 V");
     expect(cleanWrite("（确认后写）")).toBe("");
@@ -341,6 +348,16 @@ describe("问的行理顺（parseAsk，12-17 真实输出的走样）", () => {
     expect(
       parseAsk("怎么列方程？ ｜ 把点坐标代入解析式？ ｜  ｜ b等于多少？")!.a,
     ).toBe("把点坐标代入解析式");
+  });
+  it("也算对的写法里写了错的：不要（12-18 预览 P2）", () => {
+    expect(
+      parseAsk("重力方向怎么画？ ｜ 竖直向下 ｜ 向下倾斜不对 ｜ 竖直向下画线")!
+        .alts,
+    ).toEqual([]);
+    expect(
+      parseAsk("支持力方向？ ｜ 垂直斜面向上 ｜ 垂直于斜面向上，垂直地面不对")!
+        .alts,
+    ).toEqual(["垂直于斜面向上"]);
   });
   it("同义写法不按空格拆", () => {
     expect(parseAsk("CD 等于多少？ ｜ 4.8 ｜ 4 4/5, 24/5")!.alts).toEqual([

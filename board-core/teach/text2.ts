@@ -158,9 +158,16 @@ export const spanBoxes = (
   return out;
 };
 
+/** 断在中文标点后面 */
+const AFTER_PUNCT = /(?<=[，、；。：！？,;）)」”])/g;
+/** 断在两个字之间（汉字前后），下一行不以收尾的标点开头、上一行不以开括号结尾 */
+const CJK_GAP =
+  /(?<=[\u3400-\u9fff])(?![，、；。：！？,.;:!?）)\]」”])|(?<![（([「“])(?=[\u3400-\u9fff（(「“])/g;
+
 /**
- * 一行式子太长时在哪断：优先在「=」前面断，其次在运算符前面，最后在空格；断开的下一行缩进一点。
- * 返回各段（不含缩进）。
+ * 一行式子太长时在哪断：优先在「=」前面断，其次在运算符前面，再其次在空格、中文标点后面；
+ * 这些都断不开（或者断出来的这行太短）就在字之间断。断开的下一行缩进一点。返回各段（不含缩进）。
+ * 12-18 预览 P2：「（在图中木块中心画箭头并标注G，箭头朝下）」没有空格，原来断不开，一行冲出这一栏。
  */
 export const wrapEq = (text: string, maxW: number, measure: Measure) => {
   if (measure(text) <= maxW) {
@@ -168,17 +175,27 @@ export const wrapEq = (text: string, maxW: number, measure: Measure) => {
   }
   const out: string[] = [];
   let rest = text;
-  for (let guard = 0; guard < 8 && measure(rest) > maxW; guard++) {
+  const furthest = (res: RegExp[]) => {
     let cut = -1;
-    for (const re of [/\s=\s/g, /\s[+\-×÷]\s/g, /\s/g]) {
+    for (const re of res) {
       for (const m of rest.matchAll(re)) {
         const i = m.index ?? 0;
-        if (i > 0 && measure(rest.slice(0, i)) <= maxW) {
+        if (i > 0 && i < rest.length && measure(rest.slice(0, i)) <= maxW) {
           cut = Math.max(cut, i);
         }
       }
-      if (cut > 0) {
-        break;
+    }
+    return cut;
+  };
+  for (let guard = 0; guard < 24 && measure(rest) > maxW; guard++) {
+    let cut = furthest([/\s=\s/g]);
+    if (cut <= 0) {
+      cut = furthest([/\s[+\-×÷]\s/g]);
+    }
+    if (cut <= 0) {
+      cut = furthest([/\s/g, AFTER_PUNCT]);
+      if (cut <= 0 || measure(rest.slice(0, cut)) < maxW * 0.6) {
+        cut = Math.max(cut, furthest([CJK_GAP]));
       }
     }
     if (cut <= 0) {

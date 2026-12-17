@@ -69,4 +69,25 @@ describe("v2 板书折行和定位", () => {
       "= √100 = 10",
     ]);
   });
+
+  it("没有空格的中文长句也断开：先在标点后面，再在字之间（12-18 预览 P2）", () => {
+    const t = "（在图中木块中心画箭头并标注G，箭头朝下）";
+    const segs = wrapEq(t, 200, measure);
+    expect(segs.length).toBeGreaterThan(1);
+    for (const sg of segs) {
+      expect(measure(sg)).toBeLessThanOrEqual(200);
+      expect(sg).not.toMatch(/^[，。）]/);
+    }
+    expect(segs.join("")).toBe(t);
+    // 标点后面能断、这行又不太短：断在标点后面
+    expect(wrapEq("重力竖直向下，作用在木块重心", 160, measure)).toEqual([
+      "重力竖直向下，",
+      "作用在木块重心",
+    ]);
+    // 很长也不会只断 8 次就停
+    const long = "受力分析".repeat(20);
+    expect(wrapEq(long, 100, measure).every((x) => measure(x) <= 100)).toBe(
+      true,
+    );
+  });
 });
