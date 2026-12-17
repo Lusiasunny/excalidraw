@@ -19,6 +19,8 @@ phone-lab/*
 reports/*
 # 讲题（/teacher）：第三方的公式排版工具（MathJax，已压缩）、生成的字形数据、模型写的原始脚本，保持原样
 public/teacher-assets
+# 老师声音第 2 层：构建时从 sherpa-onnx 拷来的语音运行库（不进 Git，第三方压缩代码；eslint 跑一个文件要十几分钟）
+public/tts/v1
 board-core/teach/pebble-skeleton.json
 board-core/lesson/__fixtures__/*.json
 api/_lib/teacher/data
