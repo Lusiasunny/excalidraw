@@ -1906,6 +1906,34 @@ export class Stage {
       }));
   }
 
+  /**
+   * 长按「这步可能讲错了」（第 21 页）：屏幕上这一点落在哪一行板书上。
+   * 只认讲解步骤里的式子和小标题（题目、图、卡片不算）。
+   */
+  lineAt(clientX: number, clientY: number) {
+    const st = this.api.getAppState();
+    const z = st.zoom.value;
+    const x = (clientX - st.offsetLeft) / z - st.scrollX;
+    const y = (clientY - st.offsetTop) / z - st.scrollY;
+    const pad = 8 / z;
+    const hit = this.blocks.find((b) => {
+      if (!b.placed || b.step < 1 || !b.text) {
+        return false;
+      }
+      if (b.kind !== "eq" && b.kind !== "head") {
+        return false;
+      }
+      const w = b.kind === "eq" ? (b.textW ?? b.w) + this.d.eqInd : b.w;
+      return (
+        x >= b.ox - pad &&
+        x <= b.ox + w + pad &&
+        y >= b.oy - pad &&
+        y <= b.oy + b.h + pad
+      );
+    });
+    return hit ? { step: hit.step, text: hit.text! } : null;
+  }
+
   /** 存成图片用：每张没收起的卡片（板上坐标）和内容 */
   cards() {
     return this.blocks

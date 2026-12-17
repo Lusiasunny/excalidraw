@@ -512,7 +512,7 @@ export const splitBars = (val: string): string[] =>
     .map((x) =>
       x
         .replace(
-          /^(问题|答案|正确答案|同义词|也算对|提示|更小的一问|小问|名字|错的答案|错误答案|规则|正确的规则|说明)\s*[：:]\s*/,
+          /^(问题|答案|正确答案|同义词|也算对的写法|也算对|提示|再答错时拆成的更小的一问|再答错时拆成|更小的一问|小问|名字|错的答案|错误答案|规则|正确的规则|说明)\s*[：:]\s*/,
           "",
         )
         .trim(),
@@ -528,17 +528,85 @@ const splitWords = (val: string) =>
     ),
   ].slice(0, 16);
 
-/** 「问：」「读问：」一行 → Ask；第 3 段像一句话（有问号、没有逗号又很长）时当提示 */
+/** 「也算对」的几种写法：只按逗号、顿号、分号分，不按空格（「用 U=IR 计算」是一个，「4 4/5」是一个） */
+const splitAlts = (val: string) =>
+  [
+    ...new Set(
+      val
+        .split(/[,，、；;]+/)
+        .map((x) =>
+          x
+            .replace(/^\s*(?:或者?|也可以是?)\s*/, "")
+            .replace(/\s*(?:也可以|也行|也对|都可以)\s*$/, "")
+            .trim(),
+        )
+        .filter(Boolean),
+    ),
+  ].slice(0, 16);
+
+/** 模型照抄的格式说明（「（逗号隔开）」） */
+const FMT_NOTE =
+  /\s*[（(]\s*(?:用?逗号隔开|可以不写|没有就空着|可以没有)\s*[)）]/g;
+/** 「问题（答案：2）」：答案写进了问题里 */
+const ANS_IN = /\s*[（(]\s*(?:正确)?答案\s*[：:]\s*([^（）()]*?)\s*[)）]/;
+/** 「答案（也算对的写法：-0.5）」 */
+const ALT_IN = /\s*[（(]\s*也算对(?:的写法)?\s*[：:]\s*([^（）()]*?)\s*[)）]/;
+/** 「防止气体逸出（或形成液封）」 */
+const OR_IN = /\s*[（(]\s*(?:或者?|也可以是?|或写成?)\s*([^（）()]+?)\s*[)）]/;
+/** 「下一步该做什么？（提示：……）」 */
+const HINT_IN = /[（(]\s*提示\s*[：:]\s*([^（）()]+?)\s*[)）]/;
+
+const isQuestionText = (x: string) =>
+  /[？?]\s*$|等于多少|是多少|是什么|叫什么/.test(
+    x.replace(ALT_IN, "").replace(ANS_IN, ""),
+  );
+
+/** 问「怎么算」「用什么方法」：答案只是几个数（「0.2 A，10 Ω」）就不对 */
+const METHOD_Q = /怎么算|怎么求|怎样算|怎样求|如何|用什么|什么方法|什么公式/;
+const ONLY_NUMBERS = /^[\d.\s,，、A-Za-zΩ°%]+$/;
+
+/**
+ * 「问：」「读问：」一行 → Ask；第 3 段像一句话（有问号、没有逗号又很长）时当提示。
+ * 模型常见的走样（12-17 真实输出）也在这里理顺：答案写进问题里「（答案：2）」、
+ * 第 2 段又是一问、「（也算对的写法：…）」「（或…）」写在答案后面、照抄「（逗号隔开）」、
+ * 答案只有一个问号、问方法却答了几个数。
+ */
 export const parseAsk = (val: string): Ask | null => {
-  const f = splitBars(val);
-  const q = f[0];
-  const a = f[1];
+  const f = splitBars(val.replace(FMT_NOTE, ""));
+  let q = f[0];
+  let a = f[1];
   if (!q || !a) {
     return null;
   }
   let altsRaw = f[2] ?? "";
   let hint = f[3] ?? "";
   let smaller = f[4] || undefined;
+  const extra: string[] = [];
+  const inQ = ANS_IN.exec(q);
+  if (inQ) {
+    q = q.replace(inQ[0], "").trim();
+    if (inQ[1] && isQuestionText(a)) {
+      // 第 2 段是另一问：答案用问题里括号写的，另一问连同它的「也算对」都不要
+      a = inQ[1];
+      if (altsRaw && !/[？?。]/.test(altsRaw)) {
+        altsRaw = "";
+      }
+    }
+  }
+  const altIn = ALT_IN.exec(a);
+  if (altIn) {
+    a = a.replace(altIn[0], "").trim();
+    extra.push(...splitAlts(altIn[1]));
+  }
+  const orIn = OR_IN.exec(a);
+  if (orIn) {
+    a = a.replace(orIn[0], "").trim();
+    extra.push(...splitAlts(orIn[1]));
+  }
+  a = a.replace(ANS_IN, "").trim();
+  if (!a.replace(/[？?。.…\s]/g, "")) {
+    return null;
+  }
   const sentence = (x: string) =>
     /[？?。]/.test(x) || (x.length > 14 && !/[,，、]/.test(x));
   if (altsRaw && sentence(altsRaw)) {
@@ -546,10 +614,27 @@ export const parseAsk = (val: string): Ask | null => {
     hint = altsRaw;
     altsRaw = "";
   }
+  const alts = splitAlts(altsRaw).flatMap((x) => {
+    const o = OR_IN.exec(x);
+    return o ? [x.replace(o[0], "").trim(), ...splitAlts(o[1])] : [x];
+  });
+  // 问方法却答了几个数：同义写法里有方法就换过来，没有就不要这一问
+  if (METHOD_Q.test(q) && ONLY_NUMBERS.test(a) && /\d/.test(a)) {
+    const method = altsRaw.trim();
+    if (!method || ONLY_NUMBERS.test(method)) {
+      return null;
+    }
+    a = method;
+    alts.length = 0;
+  }
+  const h = HINT_IN.exec(hint);
+  if (h) {
+    hint = h[1];
+  }
   return {
     q,
     a,
-    alts: splitWords(altsRaw).filter((x) => x !== a),
+    alts: [...new Set([...alts, ...extra])].filter((x) => x && x !== a),
     hint,
     smaller,
   };

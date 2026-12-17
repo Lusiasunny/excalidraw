@@ -57,6 +57,8 @@ export interface LessonProps {
   /** 打开就存图（答题报告、我的题里点「存成图片」） */
   autoSave?: boolean;
   onBack: () => void;
+  /** 第 21 页：备课排队超过 30 秒「换个老师」 */
+  onAltTeacher?: () => void;
   onReport?: (lessonId: string) => void;
   onSimilar?: (lessonId: string) => void;
   /** 回看时「从头再听」 */
@@ -102,6 +104,21 @@ export default function Lesson(props: LessonProps) {
   const [rate, setRate] = useState(props.rate);
   const [mode, setMode] = useState(props.mode);
   const [modeMenu, setModeMenu] = useState(false);
+  // 第 21 页：要离开（点返回、切走回来）
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  const leavePaused = useRef(false);
+  // 长按一行板书：「这步可能讲错了」
+  const [lp, setLp] = useState<{
+    x: number;
+    y: number;
+    step: number;
+    text: string;
+  } | null>(null);
+  const lpAt = useRef<{ x: number; y: number } | null>(null);
+  const lpTimer = useRef(0);
+  // 备课排队
+  const [now, setNow] = useState(() => Date.now());
+  const [altUsed, setAltUsed] = useState(false);
   const draftBase = useRef<Set<string>>(new Set());
   const [phone, setPhone] = useState(
     () => window.matchMedia("(max-width: 600px)").matches,
@@ -247,6 +264,37 @@ export default function Lesson(props: LessonProps) {
     review,
     mode,
   ]);
+
+  // 切走：先停下；切回来问「先离开吗」
+  useEffect(() => {
+    const on = () => {
+      const cur = player?.getState();
+      if (!player || !cur || cur.finished || review) {
+        return;
+      }
+      if (document.hidden) {
+        if (!cur.paused) {
+          player.pause();
+          leavePaused.current = true;
+        }
+      } else if (leavePaused.current) {
+        setLeaveAsk(true);
+      }
+    };
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, [player, review]);
+
+  // 等备课时每秒走一下（排队超过 30 秒给「换个老师」）
+  const planSince = st?.phase === "planning" ? st.planSince : null;
+  useEffect(() => {
+    if (!planSince) {
+      return;
+    }
+    setNow(Date.now());
+    const iv = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [planSince]);
 
   // ── 存成图片 ──
 
@@ -434,6 +482,32 @@ export default function Lesson(props: LessonProps) {
   };
 
   const s: PlayState | null = st;
+
+  // ── 第 21 页：离开、断网、排队、这步可能讲错了 ──
+
+  const inLesson = !!s && !s.finished && !review && !s.error;
+  const askLeave = () => {
+    if (player && s && !s.paused) {
+      player.pause();
+      leavePaused.current = true;
+    }
+    setLeaveAsk(true);
+  };
+  const stay = () => {
+    setLeaveAsk(false);
+    if (leavePaused.current) {
+      leavePaused.current = false;
+      player?.resume();
+    }
+  };
+  const planWait =
+    s?.phase === "planning" && s.planSince
+      ? Math.floor((now - s.planSince) / 1000)
+      : 0;
+  const lpCancel = () => {
+    window.clearTimeout(lpTimer.current);
+    lpAt.current = null;
+  };
   const can = !!text.trim() || (penMode && draft().length > 0);
   const cls = [
     "tv2b",
@@ -463,6 +537,33 @@ export default function Lesson(props: LessonProps) {
       <div
         className="tv2-canvas"
         onPointerDown={() => s?.finished && setSheetOpen(false)}
+        onPointerDownCapture={(e) => {
+          lpCancel();
+          if (penMode || !stage || !e.isPrimary) {
+            return;
+          }
+          const at = { x: e.clientX, y: e.clientY };
+          lpAt.current = at;
+          lpTimer.current = window.setTimeout(() => {
+            if (lpAt.current !== at) {
+              return;
+            }
+            lpAt.current = null;
+            const hit = stage.lineAt(at.x, at.y);
+            if (hit) {
+              setLp({ ...at, ...hit });
+            }
+          }, 550);
+        }}
+        onPointerMoveCapture={(e) => {
+          const p = lpAt.current;
+          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) {
+            lpCancel();
+          }
+        }}
+        onPointerUpCapture={lpCancel}
+        onPointerCancelCapture={lpCancel}
+        onContextMenu={(e) => e.preventDefault()}
       >
         <Excalidraw
           onExcalidrawAPI={setApi}
@@ -489,7 +590,7 @@ export default function Lesson(props: LessonProps) {
         <button
           className="tb-btn tb-back"
           aria-label="返回"
-          onClick={props.onBack}
+          onClick={() => (inLesson ? askLeave() : props.onBack())}
         >
           ‹
         </button>
@@ -605,6 +706,23 @@ export default function Lesson(props: LessonProps) {
           <i>✦</i>
           <span>{s?.chip || notice}</span>
         </div>
+        {s?.offline && (
+          <div className="offline-bar" role="status">
+            <span>网断了，老师停在这一笔</span>
+            <button onClick={() => player?.reconnect()}>重新连接</button>
+          </div>
+        )}
+        {planWait >= 30 && !altUsed && props.onAltTeacher && (
+          <button
+            className="alt-teacher"
+            onClick={() => {
+              setAltUsed(true);
+              props.onAltTeacher?.();
+            }}
+          >
+            换个老师
+          </button>
+        )}
         {s?.finished && (
           <div className={`sheet${sheetOpen ? " show" : ""}`}>
             <div className="sh-hd">
@@ -661,7 +779,11 @@ export default function Lesson(props: LessonProps) {
         {(() => {
           const cap =
             s?.phase === "planning" && !s.subtitle
-              ? s.planText || "老师在备课……"
+              ? altUsed
+                ? "换了一位老师，再等一下……"
+                : planWait >= 30
+                ? "人有点多，老师在排队，约 10 秒"
+                : s.planText || "老师在备课……"
               : s?.error ?? s?.subtitle ?? "";
           // 没有字幕（回看刚打开）就不出这一条
           return cap ? (
@@ -784,6 +906,52 @@ export default function Lesson(props: LessonProps) {
           <button aria-label="放大" onClick={() => stage?.zoomBy(1.2)}>
             +
           </button>
+        </div>
+      )}
+      {leaveAsk && (
+        <div className="leave-mask" onClick={stay}>
+          <div className="leave" onClick={(e) => e.stopPropagation()}>
+            <b>先离开吗？</b>
+            <span>板会自动存好，回来从这一步接着讲。</span>
+            <div className="lv-acts">
+              <button
+                className="lv-go"
+                onClick={() => {
+                  setLeaveAsk(false);
+                  props.onBack();
+                }}
+              >
+                离开
+              </button>
+              <button className="lv-stay" onClick={stay}>
+                接着听
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {lp && (
+        <div className="lp-mask" onPointerDown={() => setLp(null)}>
+          <div
+            className="lp-menu"
+            style={{
+              left: Math.min(lp.x, window.innerWidth - 190),
+              top: Math.min(lp.y + 8, window.innerHeight - 110),
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => {
+                player?.doubt(lp.step, lp.text);
+                setLp(null);
+              }}
+            >
+              这步可能讲错了
+            </button>
+            <button className="lp-x" onClick={() => setLp(null)}>
+              取消
+            </button>
+          </div>
         </div>
       )}
     </div>

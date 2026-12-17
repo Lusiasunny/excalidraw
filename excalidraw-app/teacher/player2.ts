@@ -21,6 +21,7 @@ import {
 import { layersMentioned } from "../../board-core/lesson/marks";
 import { askedQty, matchWork } from "../../board-core/lesson/work";
 import { qaAsk } from "../../board-core/lesson/qa";
+import { recheckStep } from "../../board-core/lesson/recheck";
 
 import { api, ApiError } from "./api";
 import { loadFontPack } from "./font";
@@ -78,6 +79,10 @@ export interface PlayState {
   error: string | null;
   lessonId: string | null;
   confidence: string | null;
+  /** 网断了（第 21 页）：老师停在这一笔，连上接着写 */
+  offline: boolean;
+  /** 开始等备课的时间（等太久给「换个老师」） */
+  planSince: number | null;
 }
 
 export interface PlayerOpts {
@@ -196,7 +201,11 @@ export class Player2 {
       error: null,
       lessonId: null,
       confidence: null,
+      offline: false,
+      planSince: null,
     };
+    window.addEventListener("offline", this.onOffline);
+    window.addEventListener("online", this.onOnline);
   }
 
   // ── 给界面的状态 ──
@@ -335,9 +344,10 @@ export class Player2 {
         await this.readAloud();
       }
       if (!this.doc) {
-        this.set({ phase: "planning" });
+        this.set({ phase: "planning", planSince: Date.now() });
       }
       const doc = await this.ready();
+      this.set({ planSince: null });
       this.event("lesson_start", {
         replay: !!this.o.start,
         subject: doc.problem.subject,
@@ -922,6 +932,11 @@ export class Player2 {
       while (this.pending.length) {
         await this.handle(this.pending.shift()!);
       }
+    } catch (e) {
+      // 答到一半离开了（板子拆了）：不算出错
+      if (!this.destroyed) {
+        throw e;
+      }
     } finally {
       this.handling = false;
     }
@@ -951,6 +966,9 @@ export class Player2 {
       await this.stage.look(lastBlk.id, true);
     }
     if (!r) {
+      if (!navigator.onLine) {
+        this.goOffline("request");
+      }
       data.state = "done";
       data.a = "网断了，这个问题没发出去。连上以后再问一次。";
       this.stage.addNote(step, data);
@@ -1116,6 +1134,87 @@ export class Player2 {
     this.event("resume");
   }
 
+  // ── 断网（第 21 页）：停在这一笔，连上从这一笔接着写 ──
+
+  /** 是断网让老师停下的（她自己点的暂停不算） */
+  private offlinePaused = false;
+
+  private onOffline = () => this.goOffline("event");
+
+  private onOnline = () => this.backOnline();
+
+  goOffline(via: "event" | "request") {
+    if (this.s.offline || this.destroyed) {
+      return;
+    }
+    this.offlinePaused = !this.s.paused && !this.s.finished;
+    if (this.offlinePaused) {
+      this.stage.ctl.pause();
+      this.voice.cancel();
+    }
+    this.set({
+      offline: true,
+      paused: this.s.paused || this.offlinePaused,
+      talking: false,
+    });
+    this.event("offline", { via });
+  }
+
+  backOnline() {
+    if (!this.s.offline) {
+      return;
+    }
+    this.set({ offline: false });
+    this.event("online");
+    if (this.offlinePaused) {
+      this.offlinePaused = false;
+      this.set({ paused: false });
+      this.stage.ctl.resume();
+    }
+  }
+
+  /** 「重新连接」：真连上了才接着讲 */
+  reconnect() {
+    if (navigator.onLine) {
+      this.backOnline();
+      return;
+    }
+    this.set({ chip: "还没连上网，连上会自动接着讲" });
+    window.setTimeout(() => this.set({ chip: "" }), 2500);
+  }
+
+  // ── 这步可能讲错了（第 21 页、I4） ──
+
+  /** 长按一行板书选了「这步可能讲错了」：重算这一步，像回答问题一样写在那一步下面 */
+  doubt(step: number, line: string) {
+    const doc = this.doc;
+    if (!doc || step < 1 || step > doc.script.steps.length) {
+      return;
+    }
+    const r = recheckStep(doc.script.steps[step - 1], line);
+    this.event("doubt", { line: line.slice(0, 100), bad: r.bad }, step);
+    this.pending.push({
+      text: "这步可能讲错了",
+      circle: null,
+      circled: line.slice(0, 100),
+      guess: { step, how: "circle" },
+      reply: Promise.resolve({
+        answer: { say: [r.say], card: [r.say], mark: null, offTopic: false },
+        step,
+        how: "doubt",
+        id: null,
+        fontMore: null,
+        model: null,
+        ms: 0,
+      }),
+      t: Date.now(),
+    });
+    this.set({ chip: "老师重新算一遍这一步，写完这句就来" });
+    if (this.s.finished || this.s.phase === "waiting" || this.s.paused) {
+      void this.safePoint();
+    }
+  }
+
   setRate(rate: number) {
     this.voice.rate = rate;
     this.stage.rate = rate;
@@ -1131,6 +1230,8 @@ export class Player2 {
 
   destroy() {
     this.destroyed = true;
+    window.removeEventListener("offline", this.onOffline);
+    window.removeEventListener("online", this.onOnline);
     clearTimeout(this.backTimer);
     clearTimeout(this.idleTimer);
     this.voice.cancel();

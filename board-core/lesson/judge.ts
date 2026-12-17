@@ -175,6 +175,174 @@ const exprKey = (s: string) =>
     .replace(/½/g, "1/2")
     .toLowerCase();
 
+/** 只是一个名字（CD、U₁、∠ACB）：「CD = 4.8」是数值题，不是方程 */
+const NAME = /^[A-Za-z∠△][A-Za-z0-9₀-₉′']*$/;
+
+/** 方程（「-½m = -1」「y = -½x + 2」）：左边不只是一个名字，或者右边（去掉单位）还有字母 */
+const isEquation = (a: string) => {
+  const t = normAnswer(a).replace(/\s+/g, "");
+  // 带汉字的（「用 U=IR 计算」）按词比
+  if (!t.includes("=") || !/[a-zA-Z]/.test(t) || /[一-龥]/.test(t)) {
+    return false;
+  }
+  const parts = t.split("=");
+  const right = parts[parts.length - 1].replace(UNIT_TAIL, "");
+  return !NAME.test(parts[0]) || /[a-zA-Z]/.test(right.replace(/sqrt/g, ""));
+};
+
+/** 算式求值用：½ 换成 (1/2)，乘除号换成 * / */
+const evalKey = (s: string) =>
+  normAnswer(s)
+    .replace(/\s+/g, "")
+    .replace(/½/g, "(1/2)")
+    .replace(/[×·]/g, "*")
+    .replace(/÷/g, "/");
+
+/** 一元一次方程的解（「-½m = -1」→ m = 2）；不是一元一次返回 null */
+const rootOf = (eq: string): { v: string; x: number } | null => {
+  const sides = evalKey(eq).split("=");
+  if (sides.length !== 2 || !sides[0] || !sides[1]) {
+    return null;
+  }
+  const vars = new Set(
+    sides
+      .join("")
+      .replace(/sqrt/g, "")
+      .match(/[a-zA-Z]/g),
+  );
+  if (vars.size !== 1) {
+    return null;
+  }
+  const v = [...vars][0];
+  try {
+    const f = (x: number) =>
+      evalExpr(sides[0], { [v]: x }) - evalExpr(sides[1], { [v]: x });
+    const [f0, f1, f2] = [f(0), f(1), f(2)];
+    const k = f1 - f0;
+    if (!Number.isFinite(k) || Math.abs(k) < 1e-12) {
+      return null;
+    }
+    if (Math.abs(f2 - f1 - k) > 1e-9 * Math.max(1, Math.abs(k))) {
+      return null;
+    }
+    return { v, x: -f0 / k };
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 「y = …」「U = IR」这样的式子：左边同一个名字、右边用的字母一样，
+ * 几组值代进去都相等才算同一个（「U = I×R」=「U = IR」）。
+ */
+const sameFunction = (a: string, b: string): boolean | null => {
+  const pa = evalKey(a).split("=");
+  const pb = evalKey(b).split("=");
+  if (pa.length !== 2 || pb.length !== 2 || !NAME.test(pa[0])) {
+    return null;
+  }
+  if (pa[0].toLowerCase() !== pb[0].toLowerCase()) {
+    return null;
+  }
+  const letters = (x: string) =>
+    [...new Set(x.replace(/sqrt/g, "").match(/[a-zA-Z]/g))].sort().join("");
+  const va = letters(pa[1]);
+  if (!va || va !== letters(pb[1])) {
+    return null;
+  }
+  const pts = [
+    [-2, 0.5, 3],
+    [0, 1, 2],
+    [1, -1, 4],
+    [3, 2, -0.5],
+  ];
+  try {
+    return pts.every((p) => {
+      const vars = Object.fromEntries([...va].map((c, i) => [c, p[i % 3] + i]));
+      return sameValue(evalExpr(pa[1], vars), evalExpr(pb[1], vars));
+    });
+  } catch {
+    return null;
+  }
+};
+
+/** 长度、质量单位换算（0.3 m = 30 cm） */
+const UNIT_SCALE: Record<string, [string, number]> = {
+  毫米: ["len", 0.001],
+  mm: ["len", 0.001],
+  厘米: ["len", 0.01],
+  cm: ["len", 0.01],
+  分米: ["len", 0.1],
+  dm: ["len", 0.1],
+  千米: ["len", 1000],
+  km: ["len", 1000],
+  米: ["len", 1],
+  m: ["len", 1],
+  千克: ["mass", 1],
+  kg: ["mass", 1],
+  克: ["mass", 0.001],
+  g: ["mass", 0.001],
+};
+const unitOf = (s: string) => {
+  const t = normAnswer(s)
+    .split(/=|等于/)
+    .pop()!
+    .trim();
+  const m = /(毫米|厘米|分米|千米|米|mm|cm|dm|km|m|千克|克|kg|g)$/.exec(t);
+  return m && /\d\s*\S*$/.test(t) ? UNIT_SCALE[m[1]] : null;
+};
+
+/** 用字说的数（「直角」） */
+const WORD_NUM: Record<string, number> = { 直角: 90, 平角: 180, 周角: 360 };
+
+/** 一个回答包含另一个时，多出来的只能是这些（「勾股」↔「勾股定理」、「OA」↔「线段 OA」） */
+const PRE_FILL =
+  /^(?:就是|应该是|应该|叫做|叫|用|根据|利用|线段|它是|那就是)?$/;
+const POST_FILL =
+  /^(?:定理|公式|法|方法|段|计算|来算|算|长度|长|大小|值|度|了|啦)?$/;
+
+/**
+ * 两个词算不算一样：相等，或者短的完整地在长的里面、多出来的只是上面这些。
+ * 「锰酸钾」≠「高锰酸钾」、「不是实像」≠「实像」、「石灰石和稀硫酸」≠「石灰石」。
+ */
+const sameWord = (k: string, ak: string) => {
+  if (!k || !ak) {
+    return false;
+  }
+  if (k === ak) {
+    return true;
+  }
+  const [sh, lo] = k.length < ak.length ? [k, ak] : [ak, k];
+  if (sh.length < 2) {
+    return false;
+  }
+  const i = lo.indexOf(sh);
+  return (
+    i >= 0 &&
+    PRE_FILL.test(lo.slice(0, i)) &&
+    POST_FILL.test(lo.slice(i + sh.length))
+  );
+};
+
+/** 「大理石和稀盐酸」↔「稀盐酸和大理石」：几样东西，顺序不同也算一样 */
+const LIST_SEP = /和|与|以及|及|、|,|，|;|；/;
+const sameList = (raw: string, ans: string) => {
+  const a = normAnswer(raw).split(LIST_SEP).map(wordKey).filter(Boolean);
+  const b = normAnswer(ans).split(LIST_SEP).map(wordKey).filter(Boolean);
+  if (a.length < 2 || a.length !== b.length) {
+    return false;
+  }
+  const left = [...b];
+  for (const x of a) {
+    const j = left.findIndex((y) => sameWord(x, y));
+    if (j < 0) {
+      return false;
+    }
+    left.splice(j, 1);
+  }
+  return true;
+};
+
 /** 学生说「不会」「不知道」：不是一个回答 */
 export const isGiveUp = (s: string) =>
   /^(不会|不知道|不懂|没思路|不清楚|想不出|算不出|忘了)/.test(normAnswer(s));
@@ -192,7 +360,33 @@ export const judgeAnswer = (
   const want = answers
     .map((a) => ({ a, v: valueOf(a) }))
     .filter((x) => x.v !== null) as { a: string; v: number }[];
-  const got = valueOf(raw);
+  // 方程、函数式（「-½m = -1」「y = -½x + 2」）：写法一样，或者解一样、函数一样
+  if (isEquation(ask.a)) {
+    if (answers.some((a) => exprKey(a) === exprKey(raw))) {
+      return { ok: true, how: "expr" };
+    }
+    const ra = rootOf(ask.a);
+    const rg = rootOf(raw);
+    if (ra && rg && ra.v.toLowerCase() === rg.v.toLowerCase()) {
+      return { ok: sameValue(ra.x, rg.x), how: "expr" };
+    }
+    const fn = sameFunction(ask.a, raw);
+    if (fn !== null) {
+      return { ok: fn, how: "expr" };
+    }
+    return { ok: null };
+  }
+
+  let got = valueOf(raw);
+  if (got === null && WORD_NUM[wordKey(raw)] !== undefined) {
+    got = WORD_NUM[wordKey(raw)];
+  }
+  // 单位不同先换算（答案 30 cm，写 0.3 m）
+  const ua = unitOf(ask.a);
+  const ug = unitOf(raw);
+  if (got !== null && ua && ug && ua[0] === ug[0] && ua[1] !== ug[1]) {
+    got = (got * ug[1]) / ua[1];
+  }
 
   // 数字题
   if (want.length && valueOf(ask.a) !== null) {
@@ -221,14 +415,6 @@ export const judgeAnswer = (
       : { ok: false, how: "value" };
   }
 
-  // 算式题（y = -½x + 2）：去空格后一样才算对；不一样交给模型（可能是等价的另一种写法）
-  if (/[=]/.test(ask.a) && /[a-zA-Z]/.test(ask.a)) {
-    if (answers.some((a) => exprKey(a) === exprKey(raw))) {
-      return { ok: true, how: "expr" };
-    }
-    return { ok: null };
-  }
-
   // 词语题
   const k = wordKey(raw);
   if (!k) {
@@ -238,24 +424,11 @@ export const judgeAnswer = (
     const pk = wordKey(p.wrong);
     return pk.length >= 2 && (k === pk || k.includes(pk));
   });
-  for (const a of answers) {
-    const ak = wordKey(a);
-    if (!ak) {
-      continue;
-    }
-    if (k === ak) {
-      return { ok: true, how: "word" };
-    }
-    // 互相包含：「勾股」↔「勾股定理」；太短的（一个字）不算
-    const shorter = k.length < ak.length ? k : ak;
-    const longer = k.length < ak.length ? ak : k;
-    if (
-      shorter.length >= 2 &&
-      longer.includes(shorter) &&
-      shorter.length >= longer.length * 0.4 &&
-      !pf
-    ) {
-      return { ok: true, how: "word" };
+  if (!pf) {
+    for (const a of answers) {
+      if (sameWord(k, wordKey(a)) || sameList(raw, a)) {
+        return { ok: true, how: "word" };
+      }
     }
   }
   if (pf) {

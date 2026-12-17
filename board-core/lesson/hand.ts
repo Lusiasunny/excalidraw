@@ -174,7 +174,10 @@ const chem = (s: string) =>
     .replace(/\sv(?=\s|$)/g, "↓");
 
 export const handText = (input: string): string => {
-  let s = String(input ?? "");
+  // 不是 LaTeX 也要改的：程序里的乘号「6*8」、分数「(1/2)」（12-17 真实输出 M2 第 2 步）
+  let s = String(input ?? "")
+    .replace(/[（(]\s*1\s*\/\s*2\s*[)）]/g, "½")
+    .replace(/(?<=[\d)\]A-Za-z²³½])\s*\*\s*(?=[\d(A-Za-z√½])/g, " × ");
   if (!/[\\$^_{}]/.test(s)) {
     return s;
   }

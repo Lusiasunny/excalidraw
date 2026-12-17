@@ -5,19 +5,24 @@
 import { describe, expect, it } from "vitest";
 
 import idSet from "./__fixtures__/identify-50.json";
+import judgeSet from "./__fixtures__/judge-set.json";
 import problems from "./__fixtures__/problems.json";
 import scriptsV2 from "./__fixtures__/scripts-v2.json";
 
+import { handText } from "./hand";
 import { identifyStep, normText, tokensOf } from "./identify";
-import { finishScript, stepTextsOf } from "./lesson2";
+import { isGiveUp, judgeAnswer } from "./judge";
+import { finishScript, stepTextsOf, subQuestions } from "./lesson2";
 import { readAutoMarks } from "./marks";
+import { recheckStep } from "./recheck";
 import { qaAsk } from "./qa";
 import { fmtDuration, methodOf, recapOf } from "./recap";
-import { cleanWrite, parseScript } from "./script";
+import { cleanWrite, parseAsk, parseScript } from "./script";
 import { askedQty, matchWork } from "./work";
 
 import type { LessonDoc } from "./doc";
 import type { RecapAsk } from "./recap";
+import type { Ask } from "./script";
 import type { Anchor } from "../figure/types";
 
 const M2 = `答案（1）：4.8
@@ -301,5 +306,158 @@ describe("认步骤（关键词层）", () => {
       finished: true,
     });
     expect(f?.step).not.toBe(0);
+  });
+});
+
+describe("问的行理顺（parseAsk，12-17 真实输出的走样）", () => {
+  it("答案写进了问题里、第 2 段是另一问", () => {
+    const a = parseAsk(
+      "OA 长度是多少？（答案：2）｜ 三角形面积公式是什么？（也算对的写法：S = ah÷2 ）｜ 提示：底和高分别是哪两条轴的截距？",
+    )!;
+    expect(a).toMatchObject({ q: "OA 长度是多少？", a: "2", alts: [] });
+    expect(a.hint).toContain("底和高");
+  });
+  it("（或…）（逗号隔开）也算对的写法", () => {
+    expect(
+      parseAsk("重力应该沿什么方向呢？ ｜ 竖直向下 ｜ 竖直向下（或指向地心）")!
+        .alts,
+    ).toEqual(["指向地心"]);
+    expect(
+      parseAsk(
+        "锥形瓶里放什么？ ｜ 大理石和稀盐酸 ｜ 石灰石也可以（逗号隔开）",
+      )!.alts,
+    ).toEqual(["石灰石"]);
+    expect(
+      parseAsk("为什么液封？ ｜ 防止气体逸出（或形成液封） ｜ 保持气压")!,
+    ).toMatchObject({ a: "防止气体逸出", alts: ["保持气压", "形成液封"] });
+  });
+  it("同义写法不按空格拆", () => {
+    expect(parseAsk("CD 等于多少？ ｜ 4.8 ｜ 4 4/5, 24/5")!.alts).toEqual([
+      "4 4/5",
+      "24/5",
+    ]);
+  });
+  it("问方法答了几个数：换成方法；答案只是问号：不要", () => {
+    expect(
+      parseAsk(
+        "已知电流和 R₁ 阻值，怎么算电压？ ｜ 0.2 A，10 Ω ｜ 用 U=IR 计算",
+      )!,
+    ).toMatchObject({ a: "用 U=IR 计算", alts: [] });
+    expect(parseAsk("这道题要我们求什么？ ｜ ？ ｜ ？")).toBeNull();
+  });
+  it("题目的每一小问", () => {
+    expect(subQuestions(problems.P4.text)[0]).toBe("在光屏上得到的是怎样的像");
+    expect(subQuestions(problems.C1.text)[3]).toBe(
+      "为什么要先把导管移出水面，再熄灭酒精灯",
+    );
+    expect(subQuestions(problems.M2.text)).toEqual(["求 CD 的长"]);
+  });
+});
+
+describe("判答规则", () => {
+  const ask = (a: string, alts: string[] = []): Ask => ({
+    q: "？",
+    a,
+    alts,
+    hint: "",
+  });
+  it("名字只差几个虚词才算一样", () => {
+    expect(judgeAnswer(ask("高锰酸钾"), "锰酸钾").ok).not.toBe(true);
+    expect(judgeAnswer(ask("实像"), "不是实像").ok).not.toBe(true);
+    expect(
+      judgeAnswer(ask("大理石和稀盐酸", ["石灰石"]), "石灰石和稀硫酸").ok,
+    ).not.toBe(true);
+    expect(judgeAnswer(ask("实像"), "是实像").ok).toBe(true);
+    expect(judgeAnswer(ask("OA"), "线段OA").ok).toBe(true);
+    expect(judgeAnswer(ask("用 U=IR 计算"), "U=IR").ok).toBe(true);
+  });
+  it("几样东西顺序不同", () => {
+    expect(judgeAnswer(ask("大理石和稀盐酸"), "稀盐酸和大理石").ok).toBe(true);
+    expect(judgeAnswer(ask("AB 和 BC 的长"), "BC、AB").ok).toBe(true);
+  });
+  it("方程按解比，函数式按值比", () => {
+    const eq = ask("-½m = -1");
+    expect(judgeAnswer(eq, "½m = 1").ok).toBe(true);
+    expect(judgeAnswer(eq, "-0.5m=-1").ok).toBe(true);
+    expect(judgeAnswer(eq, "½m = -1").ok).toBe(false);
+    expect(judgeAnswer(eq, "-2m = -1").ok).toBe(false);
+    const fn = ask("y = -½x + 2");
+    expect(judgeAnswer(fn, "y=2-0.5x").ok).toBe(true);
+    expect(judgeAnswer(fn, "y = ½x + 2").ok).toBe(false);
+    expect(judgeAnswer(ask("U = IR"), "U=I×R").ok).toBe(true);
+  });
+  it("单位换算、直角", () => {
+    expect(judgeAnswer(ask("30cm"), "0.3m").ok).toBe(true);
+    expect(judgeAnswer(ask("30cm"), "0.3cm").ok).toBe(false);
+    expect(judgeAnswer(ask("90°"), "直角").ok).toBe(true);
+  });
+  type J = { id: string; step: number; k?: number; input: string; ok: boolean };
+  it("测试集（不调模型）：对的不判错，错的不判对", () => {
+    const res = (judgeSet.items as J[]).map((it) => {
+      const raw = (scriptsV2.r1 as Record<string, string>)[it.id];
+      const text = (problems as Record<string, { text: string }>)[it.id].text;
+      const s = parseScript(raw);
+      finishScript(s, text);
+      const asks =
+        it.step === 0
+          ? [s.readAsk!]
+          : s.steps[it.step - 1].beats.flatMap((b) => (b.ask ? [b.ask] : []));
+      const j = judgeAnswer(asks[it.k ?? 0], it.input, s.pitfalls ?? []);
+      const got = j.ok === null && isGiveUp(it.input) ? false : j.ok;
+      return { it, got };
+    });
+    expect(
+      res.filter((r) => r.it.ok && r.got === false).map((r) => r.it.input),
+    ).toEqual([]);
+    expect(
+      res.filter((r) => !r.it.ok && r.got === true).map((r) => r.it.input),
+    ).toEqual([]);
+    expect(res.length).toBeGreaterThan(250);
+  });
+});
+
+describe("这步可能讲错了（recheckStep）", () => {
+  const step = (...write: string[]) => ({
+    title: "求 CD",
+    beats: [{ say: "", write }],
+  });
+  it("等号链都对得上", () => {
+    const r = recheckStep(step("CD = 6×8÷10 = 4.8") as never);
+    expect(r).toMatchObject({ bad: false, checked: 1 });
+    expect(r.say).toContain("对得上");
+  });
+  it("算错的那一段指出来", () => {
+    const r = recheckStep(
+      step("AB = √(6² + 8²) = 10", "CD = 24 ÷ 10 = 2.6") as never,
+    );
+    expect(r.bad).toBe(true);
+    expect(r.say).toContain("2.4");
+    expect(r.say).toContain("2.6");
+  });
+  it("长按的那一行先算", () => {
+    const r = recheckStep(
+      step("S = ½ × 6 × 8 = 25", "CD = 4.8") as never,
+      "S = ½ × 6 × 8 = 25",
+    );
+    expect(r.say).toContain("24");
+  });
+  it("方程式没配平", () => {
+    const r = recheckStep(step("KMnO₄ = K₂MnO₄ + MnO₂ + O₂↑") as never);
+    expect(r.bad).toBe(true);
+  });
+  it("没有能算的式子", () => {
+    const r = recheckStep(step("重力竖直向下") as never);
+    expect(r).toMatchObject({ bad: false, checked: 0 });
+    expect(r.say).toContain("打字告诉我");
+  });
+});
+
+describe("板书写法（handText）", () => {
+  it("程序写法的乘号、½", () => {
+    expect(handText("S△ABC = (1/2)*6*8 = (1/2)*10*CD")).toBe(
+      "S△ABC = ½ × 6 × 8 = ½ × 10 × CD",
+    );
+    expect(handText("2*3")).toBe("2 × 3");
+    expect(handText("注意 * 号")).toBe("注意 * 号");
   });
 });

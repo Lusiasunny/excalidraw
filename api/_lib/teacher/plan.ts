@@ -44,7 +44,7 @@ import {
 } from "../../../board-core/lesson/verify.js";
 import { nearlyEqual } from "../../../board-core/figure/expr.js";
 
-import { callModels, hedged, MODELS, ModelError } from "./models.js";
+import { callModels, hedged, MODELS, ModelError, rotate } from "./models.js";
 import {
   DEFAULT_MARK_NAMES,
   figureFixPrompt,
@@ -81,6 +81,8 @@ interface Ctx {
   emit?: (e: PlanEvent) => void;
   /** 识题第二份请求的等待时间（测试用；默认 RECOGNIZE_HEDGE_MS） */
   hedgeMs?: number;
+  /** 「换个老师」：识题先用备用模型；解题有一个通过验算就用，不再等「为准」的那个 */
+  alt?: boolean;
 }
 
 const labelsOf = (r: Recognized) =>
@@ -241,14 +243,19 @@ export const recognize = async (
   ];
   const t0 = Date.now();
   const once = async (signal: AbortSignal) => {
-    const r = await callModels(ctx.ep, MODELS.recognize(), messages, {
-      deadline: ctx.deadline,
-      timeoutMs: 45_000,
-      maxTokens: 4096,
-      temperature: 0.1,
-      fetchImpl: ctx.fetchImpl,
-      signal,
-    });
+    const r = await callModels(
+      ctx.ep,
+      rotate(MODELS.recognize(), ctx.alt),
+      messages,
+      {
+        deadline: ctx.deadline,
+        timeoutMs: 45_000,
+        maxTokens: 4096,
+        temperature: 0.1,
+        fetchImpl: ctx.fetchImpl,
+        signal,
+      },
+    );
     const j = parseModelJson<Partial<Recognized>>(r.content);
     if (!(j.ok && typeof j.value.text === "string" && j.value.text.trim())) {
       throw new ModelError(`没读出题目（${j.ok ? "没有题干" : j.why}）`, 422);
@@ -519,6 +526,7 @@ const solve = async (
       if (
         results[trusted]?.ok ||
         (failed.has(trusted) && anyOk) ||
+        (ctx.alt && anyOk) ||
         (anyOk && Date.now() - t0 > TRUSTED_WAIT_MS) ||
         Date.now() > ctx.deadline - 12_000
       ) {

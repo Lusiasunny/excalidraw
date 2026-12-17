@@ -1,0 +1,1804 @@
+{
+  "_note": "判答测试集（v2 完成标准 5：对的判错 ≤ 2%，错的判对 ≤ 5%）。题和问用 scripts-v2.json 的 r1（12-17 真实输出，经 finishScript 整理）；step 0 = 读题时的「要求什么」，k = 这一步第几问。错的回答特意放了常见的错：锰酸钾/高锰酸钾、垂直向下、稀硫酸、不是实像、忘了开根号。M3 第 1 步那一问（「4k + 2 等于多少」答 -2）本身问错了，不放。",
+  "items": [
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "代入B点坐标",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "把B(3,0)代入",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "把 B 点代进去",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "代入点B的坐标",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "代入A点",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "代入C点",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "求顶点坐标",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 0,
+      "input": "用求根公式",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "解方程组",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "联立方程组求解",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "用消元法解方程组",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "解二元一次方程组呀",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "用求根公式",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "画图看交点",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "代入A点",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 1,
+      "input": "配方",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "②-①",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "② - ①",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "两个方程相减",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "用第二个方程减第一个方程",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "加减消元",
+      "ok": true
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "①+②",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "代入消元",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "用求根公式",
+      "ok": false
+    },
+    {
+      "id": "M1",
+      "step": 1,
+      "k": 2,
+      "input": "配方法",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "CD的长",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "求CD",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "CD 的长度",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "CD是多少",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "AB 的长",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "三角形面积",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "AC 的长",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 0,
+      "k": 0,
+      "input": "∠C 的度数",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "10",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "AB=10",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "√100",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "十",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "AB = 10.0",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "14",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "100",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "√14",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "8",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 1,
+      "k": 0,
+      "input": "48",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "4.8",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "24/5",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "4又4/5",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "四点八",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "CD = 4.8",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "4.80",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "48/10",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "五分之二十四",
+      "ok": true
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "2.4",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "48",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "5",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "4.5",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "9.6",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "0.48",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "2",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "OA=2",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "二",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "2.0",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "4",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "-2",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "0",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 2,
+      "k": 0,
+      "input": "8",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-½m = -1",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-1/2m=-1",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-½m=-1",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "½m = 1",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-0.5m = -1",
+      "ok": true
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "½m = -1",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-½m = 1",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-½m = 3",
+      "ok": false
+    },
+    {
+      "id": "M3",
+      "step": 3,
+      "k": 0,
+      "input": "-2m = -1",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "AB和BC",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "求AB、BC的长度",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "AB 的长和 BC 的长",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "AC 的长",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "∠ABC 的度数",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 0,
+      "k": 0,
+      "input": "圆的半径",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "90",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "90度",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "直角",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "九十度",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "90°",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "30",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "60°",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "180",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 1,
+      "k": 0,
+      "input": "45度",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "6",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "AB=6",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "六",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "6.0",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "3",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "1.5",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "3√3",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 2,
+      "k": 0,
+      "input": "12",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "3√3",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "√27",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "3根号3",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "5.196",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "5.20",
+      "ok": true
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "3",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "√3",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "9",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "5",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "3√2",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "F 的大小",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "拉力F",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "求F",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "拉力是多大",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "G 的大小",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "力臂",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 0,
+      "k": 0,
+      "input": "OA 的长",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "OA",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "oa",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "OA段",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "线段OA",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "OB",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "AB",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 1,
+      "k": 0,
+      "input": "BO",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "F",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "拉力F",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "拉力",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "G",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "重力",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 2,
+      "k": 0,
+      "input": "OB",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "15",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "15N",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "15 牛",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "F=15N",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "十五牛",
+      "ok": true
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "30",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "60",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "7.5",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "45 N",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "竖直向下",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "竖直向下的",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "竖直朝下",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "指向地心",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "垂直向下",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "垂直斜面向下",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "沿斜面向下",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "向上",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 1,
+      "k": 0,
+      "input": "水平向左",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "斜面",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "垂直于斜面",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "接触面",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "斜面那个面",
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "水平面",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "地面",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "竖直面",
+      "ok": false
+    },
+    {
+      "id": "P2",
+      "step": 2,
+      "k": 0,
+      "input": "木块",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "U₁和R₂",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "R1的电压和R2的电阻",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "电压和电阻",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "电流",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "总电阻",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 0,
+      "k": 0,
+      "input": "电源电压",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "U=IR",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "用欧姆定律U=IR",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "电流乘电阻",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "U=I×R",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "U=I/R",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "R=U/I",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "把电流和电阻相加",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 1,
+      "k": 0,
+      "input": "0.2+10",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "R=U/I",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "R₂=U₂/I",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "电压除以电流",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "用4V除以0.2A",
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "R=UI",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "R=I/U",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "用6V除以0.2A",
+      "ok": false
+    },
+    {
+      "id": "P3",
+      "step": 2,
+      "k": 0,
+      "input": "R₁+R₂",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "30cm",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "30",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "30厘米",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "u=30cm",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "三十厘米",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "0.3m",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "20cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "70cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "50",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "10cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "-30",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "实像",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "是实像",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "倒立缩小的实像",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "实",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "虚像",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "虚的",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "正立放大的虚像",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "不是实像",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 0,
+      "input": "不成像",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "10cm<v<20cm",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "10到20cm之间",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "f<v<2f",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "大于10cm小于20cm",
+      "ok": true
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "v>20cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "20cm<v<30cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "0到10cm",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 2,
+      "k": 1,
+      "input": "v<10cm",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "酒精灯",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "是酒精灯",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "酒精灯吧",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "试管",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "集气瓶",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "铁架台",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 1,
+      "k": 0,
+      "input": "水槽",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "高锰酸钾",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "KMnO₄",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "KMnO4",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "高锰酸钾 KMnO₄",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "锰酸钾",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "氧气",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "二氧化锰",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "氯酸钾",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "过氧化氢",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "防止高锰酸钾粉末进入导管",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "防止粉末进入导管",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "挡住粉末",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "防止粉末堵塞导管",
+      "ok": true
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "防止水倒吸",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "吸水",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "保温",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 3,
+      "k": 0,
+      "input": "防止试管炸裂",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "大理石和稀盐酸",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "石灰石和稀盐酸",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "稀盐酸和大理石",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "碳酸钙和稀盐酸",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "大理石和稀硫酸",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "石灰石和稀硫酸",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "浓盐酸和大理石",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "碳酸钠和稀盐酸",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 1,
+      "k": 0,
+      "input": "高锰酸钾",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "防止气体从长颈漏斗逸出",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "防止二氧化碳跑掉",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "形成液封",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "防止气体逸出",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "防止液体倒吸",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "加快反应速度",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "防止漏斗堵塞",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 2,
+      "k": 0,
+      "input": "为了好看",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "变浑浊",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "石灰水变浑浊",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "澄清石灰水变浑浊",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "出现白色沉淀",
+      "ok": true
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "变红",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "没有现象",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "产生气泡",
+      "ok": false
+    },
+    {
+      "id": "C2",
+      "step": 3,
+      "k": 0,
+      "input": "变清",
+      "ok": false
+    },
+    {
+      "id": "M2",
+      "step": 2,
+      "k": 0,
+      "input": "不知道",
+      "ok": false
+    },
+    {
+      "id": "P1",
+      "step": 3,
+      "k": 0,
+      "input": "不知道",
+      "ok": false
+    },
+    {
+      "id": "C1",
+      "step": 2,
+      "k": 0,
+      "input": "不知道",
+      "ok": false
+    },
+    {
+      "id": "M4",
+      "step": 3,
+      "k": 0,
+      "input": "不知道",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "step": 1,
+      "k": 0,
+      "input": "不会",
+      "ok": false
+    }
+  ]
+}

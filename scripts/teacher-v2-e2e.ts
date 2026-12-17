@@ -176,6 +176,8 @@ type St = {
   subtitle: string;
   error: string | null;
   lessonId: string | null;
+  paused: boolean;
+  offline: boolean;
 };
 
 const state = (page: Page) =>
@@ -389,6 +391,7 @@ const run = async (id: string, mode: string): Promise<Result> => {
     let shot09 = false;
     let shot10 = false;
     let shot11 = false;
+    let offTested = false;
     let lastWait = "";
     for (;;) {
       if (Date.now() - tStart > 240_000) {
@@ -470,10 +473,55 @@ const run = async (id: string, mode: string): Promise<Result> => {
           shot09 = true;
         }
       }
+      // 第 21 页：断网停在这一笔、连上接着写；点返回问「先离开吗」
+      if (!offTested && asked && st.step >= 1 && st.phase === "teaching") {
+        offTested = true;
+        const seen = (sel: string, state: "visible" | "detached", ms: number) =>
+          page
+            .locator(sel)
+            .waitFor({ state, timeout: ms })
+            .then(
+              () => true,
+              () => false,
+            );
+        await ctx.setOffline(true);
+        if (!(await seen(".offline-bar", "visible", 5000))) {
+          res.errors.push("断网没出「网断了」");
+        }
+        if (!(await state(page))?.paused) {
+          res.errors.push("断网没停下来");
+        }
+        await shot("21a");
+        await ctx.setOffline(false);
+        if (!(await seen(".offline-bar", "detached", 5000))) {
+          res.errors.push("连上网「网断了」没消失");
+        }
+        if ((await state(page))?.paused) {
+          res.errors.push("连上网没接着讲");
+        }
+        await page.locator(".tb-back").click();
+        if (!(await seen(".leave-mask", "visible", 3000))) {
+          res.errors.push("点返回没问「先离开吗」");
+        } else {
+          if (!(await state(page))?.paused) {
+            res.errors.push("问「先离开吗」时没停下");
+          }
+          await shot("21b");
+          await page.locator(".lv-stay").click();
+          await sleep(400);
+          if ((await state(page))?.paused) {
+            res.errors.push("点「接着听」没接着讲");
+          }
+        }
+        continue;
+      }
       if (st.finished) {
         break;
       }
       await sleep(300);
+    }
+    if (!offTested) {
+      res.errors.push("没测到断网和离开");
     }
     res.frames = await stopFrames(page);
     res.ms.lesson = Date.now() - tStart;
@@ -497,6 +545,87 @@ const run = async (id: string, mode: string): Promise<Result> => {
       .catch(() => res.errors.push("讲完再问没出卡"));
     await sleep(1500);
     await shot("13");
+    // 21 长按一行板书：「这步可能讲错了」→ 老师重算这一步，写在那一步下面
+    const pt = await page.evaluate(async () => {
+      const t = (
+        window as unknown as {
+          __teacher2: {
+            api: {
+              getAppState: () => {
+                zoom: { value: number };
+                scrollX: number;
+                scrollY: number;
+                offsetLeft: number;
+                offsetTop: number;
+              };
+            };
+            stage: {
+              boxes: () => {
+                id: string;
+                x: number;
+                y: number;
+                h: number;
+                step: number;
+                figure: boolean;
+                text?: string;
+              }[];
+              look: (id: string, now?: boolean) => Promise<void>;
+            };
+          };
+        }
+      ).__teacher2;
+      const b = t.stage
+        .boxes()
+        .find((x) => x.step >= 1 && !x.figure && /=/.test(x.text ?? ""));
+      if (!b) {
+        return null;
+      }
+      await t.stage.look(b.id, true);
+      await new Promise((r) => setTimeout(r, 700));
+      const a = t.api.getAppState();
+      const z = a.zoom.value;
+      return {
+        x: (b.x + 24 + a.scrollX) * z + a.offsetLeft,
+        y: (b.y + b.h / 2 + a.scrollY) * z + a.offsetTop,
+      };
+    });
+    if (!pt) {
+      res.errors.push("长按：板上没找到式子");
+    } else {
+      const before = await page.locator(".nt.ty-you").count();
+      await page.mouse.move(pt.x, pt.y);
+      await page.mouse.down();
+      await sleep(800);
+      await page.mouse.up();
+      const menu = await page
+        .locator(".lp-menu")
+        .waitFor({ timeout: 2000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!menu) {
+        res.errors.push("长按板书没出「这步可能讲错了」");
+      } else {
+        await shot("21c");
+        await page.getByText("这步可能讲错了").click();
+        await page
+          .waitForFunction(
+            (n) => {
+              const all = document.querySelectorAll(".nt.ty-you");
+              return (
+                all.length > n &&
+                /重新/.test((all[all.length - 1] as HTMLElement).innerText)
+              );
+            },
+            before,
+            { timeout: 20_000 },
+          )
+          .catch(() => res.errors.push("「这步可能讲错了」没出重算的卡"));
+        await sleep(1500);
+        await shot("21d");
+      }
+    }
     // 存成图片
     if (
       await page

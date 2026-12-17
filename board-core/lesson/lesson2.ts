@@ -66,10 +66,49 @@ export const splitProblem = (text: string) => {
   return { conds, asks };
 };
 
+const ASK_WORD =
+  /求|什么|怎样|怎么|哪|多少|多大|多长|为什么|写出|画出|是否|吗|判断|说明/;
+
+/**
+ * 题目问的每一小问，一句一项：按（1）（2）切开（没有题号就取最后一个问句），
+ * 每项从第一个带问词的小句取到问号：
+ * 「(1) 移动光屏，在光屏上得到的是怎样的像？」→「在光屏上得到的是怎样的像」，
+ * 「(4) 实验结束时，为什么要先把导管移出水面，再熄灭酒精灯？」→「为什么要先把导管移出水面，再熄灭酒精灯」。
+ */
+export const subQuestions = (problem: string): string[] => {
+  const t = problem.replace(/\s+/g, " ").trim();
+  const parts = t.split(/[（(]\s*\d+\s*[)）]/);
+  const items =
+    parts.length > 1
+      ? parts.slice(1)
+      : [
+          t
+            .split(/(?<=[。；;])/)
+            .filter((x) => ASK_WORD.test(x))
+            .pop() ?? "",
+        ];
+  return items
+    .map((x) => {
+      const one = x.split(/[？?]/)[0];
+      const clauses = one.split(/(?<=[，,。；;：:])/);
+      const k = clauses.findIndex((c) => ASK_WORD.test(c));
+      return (k >= 0 ? clauses.slice(k) : clauses)
+        .join("")
+        .replace(/^(则|那么|求证)(?=[^求])/, "")
+        .replace(/[，,。；;：:\s]+$/, "")
+        .trim();
+    })
+    .filter(Boolean);
+};
+
+/** 「要求什么」的答案只数了有几问，没说问的是什么 */
+const VAGUE_ASKS =
+  /^[\s(（）)\d]*(?:这|那)?(?:几|两|三|四|[0-9一二三四五])?(?:个)?(?:小)?(?:问题?|问)(?:的答案)?$|^(?:[（(]\d[)）])+|这几问|这些问题|[两三四几]个(?:小)?问题|要回答这|^三问/;
+
 /** 没有「读」时程序补上；没有「读问」时问「要求什么」 */
 export const ensureRead = (script: Script, problem: string): string[] => {
   const notes: string[] = [];
-  const { conds, asks } = splitProblem(problem);
+  const { conds } = splitProblem(problem);
   if (!script.read.length && conds.length) {
     script.read = conds
       .filter((c) => !/^如图/.test(c) || c.length > 4)
@@ -77,17 +116,27 @@ export const ensureRead = (script: Script, problem: string): string[] => {
       .map((c): ReadLine => ({ text: c, marks: [] }));
     notes.push("模型没写「读」，按题干切出条件");
   }
+  const sum = subQuestions(problem).join("；");
+  const cut = sum.lastIndexOf("；", 60);
+  const want =
+    sum.length <= 60 ? sum : cut > 0 ? sum.slice(0, cut) : sum.slice(0, 60);
   if (!script.readAsk) {
-    const q = asks.join("，").replace(/^(则|那么|求证)?/, "");
-    if (q) {
+    if (want) {
       script.readAsk = {
         q: "这道题要我们求什么？",
-        a: q.slice(0, 30),
+        a: want,
         alts: [],
         hint: "看题目最后一句问的是什么",
       };
       notes.push("模型没写「读问」，用题干的问句");
     }
+  } else if (want && VAGUE_ASKS.test(script.readAsk.a)) {
+    // 模型的答案只说了「（1）（2）两个问题」「这几问」：换成题干的问句，空话的同义写法也去掉
+    script.readAsk.a = want;
+    script.readAsk.alts = script.readAsk.alts.filter(
+      (x) => !VAGUE_ASKS.test(x),
+    );
+    notes.push("「读问」的答案是空话，换成题干的问句");
   }
   return notes;
 };

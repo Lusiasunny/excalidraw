@@ -187,8 +187,15 @@ const bodySchema = z.discriminatedUnion("op", [
     invite,
     // Vercel 请求体上限 4.5 MB；页面先把照片缩到长边 1600 像素的 JPEG（约 300 KB）
     image: imageUrl,
+    /** 「换个老师」：先用备用模型 */
+    alt: z.boolean().optional(),
   }),
-  z.object({ op: z.literal("plan"), invite, problem: problemSchema }),
+  z.object({
+    op: z.literal("plan"),
+    invite,
+    problem: problemSchema,
+    alt: z.boolean().optional(),
+  }),
   z.object({
     op: z.literal("ask"),
     invite,
@@ -361,10 +368,12 @@ const parseJudge = (text: string) => {
       .replace(/<think>[\s\S]*?<\/think>/g, "")
       .trim()
       .split(/\r?\n/)[0] ?? "";
-  if (/^\s*对/.test(line)) {
+  // 只认「对」「错」「错：名字」这几种整行回答：「对于这个回答……」「对比标准答案……」不算对
+  const t = line.trim().replace(/^[「“"*]+|[」”"*。.！!]+$/g, "");
+  if (/^(对|正确)$/.test(t)) {
     return { ok: true as const, pitfall: null };
   }
-  const m = /^\s*错\s*(?:[：:]\s*(.+))?/.exec(line);
+  const m = /^(?:错|错误|不对)\s*(?:[：:]\s*(.+))?$/.exec(t);
   if (m) {
     return { ok: false as const, pitfall: m[1]?.trim() || null };
   }
@@ -577,6 +586,7 @@ const route = async (
         ep,
         deadline: Math.min(deadline, Date.now() + 60_000),
         fetchImpl: deps.fetchImpl,
+        alt: body.alt,
       });
       console.info(`[lesson] recognize ${r.model} ${r.ms}ms`);
       // 确认页就要用手写字显示题目：先给一个只含题目、作答的小包（备课完成后的小包是它的超集）
@@ -614,6 +624,7 @@ const route = async (
         deadline,
         request.signal,
         secret,
+        body.alt,
       );
     }
 
@@ -1002,6 +1013,7 @@ const planStream = (
   deadline: number,
   signal: AbortSignal,
   secret: string,
+  alt?: boolean,
 ) => {
   const encoder = new TextEncoder();
   let closed = false;
@@ -1032,6 +1044,7 @@ const planStream = (
           deadline,
           emit,
           fetchImpl: deps.fetchImpl,
+          alt,
         });
         const doc: LessonDoc = {
           id: newId(),

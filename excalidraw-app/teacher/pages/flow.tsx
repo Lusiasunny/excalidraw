@@ -648,8 +648,13 @@ export function Reading(props: {
   sec: number;
   error: string | null;
   onCancel: () => void;
+  /** 已经换过老师了 */
+  alt?: boolean;
+  /** 第 21 页：排队超过 30 秒给「换个老师」 */
+  onAlt?: () => void;
 }) {
   const { sec, error } = props;
+  const queued = sec >= 30;
   const row = (k: "text" | "figure" | "work", title: string, ing: string) => {
     const s = props.rows[k];
     return (
@@ -693,10 +698,12 @@ export function Reading(props: {
                 </div>
               ) : (
                 <p className="note" style={{ marginTop: 12 }}>
-                  {sec >= 45
+                  {queued
                     ? "人有点多，老师在排队，约 10 秒……"
                     : sec >= 20
                     ? "还在认，有点慢……"
+                    : props.alt
+                    ? "换了一位老师，再等一下……"
                     : "一般 10 秒左右。题目对不对，下一步你来确认。"}
                 </p>
               )}
@@ -711,6 +718,11 @@ export function Reading(props: {
             >
               {error ? "重拍" : "不看了，重拍"}
             </button>
+            {queued && !error && !props.alt && props.onAlt && (
+              <button className="btn main" onClick={props.onAlt}>
+                换个老师
+              </button>
+            )}
           </div>
         </div>
       </div>

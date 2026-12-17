@@ -891,6 +891,31 @@ svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-widt
   &.hide-tq .pill.ty-tq, &.hide-key .pill.ty-key, &.hide-you .pill.ty-you { display: inline-flex; }
 }
 
+/* 第 21 页：断网、换个老师、要离开、这步可能讲错了 */
+.tv2b {
+  .offline-bar { display: inline-flex; align-items: center; gap: 10px; height: 38px; padding: 0 6px 0 14px; border-radius: 19px;
+    background: #fff4e5; color: #8a4b00; font-size: 13px; box-shadow: 0 0 0 1px rgba(214,140,40,.35), var(--shadow); }
+  .offline-bar button { height: 28px; padding: 0 12px; border-radius: 14px; background: #d6872a; color: #fff; font-size: 13px; }
+  .alt-teacher { height: 34px; padding: 0 16px; border-radius: 17px; background: var(--surface); color: var(--tc-deep); font-size: 13px;
+    box-shadow: var(--shadow); }
+  .leave-mask { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; padding: 0 12px 18px;
+    background: rgba(28,28,40,.28); animation: tv2-fade .2s ease; }
+  .leave { width: 100%; max-width: 420px; padding: 18px 16px 14px; border-radius: 18px; display: flex; flex-direction: column; gap: 6px;
+    background: linear-gradient(170deg, #ffffff, #f7f5fd); box-shadow: 0 16px 32px -12px rgba(80,70,160,.38); animation: tv2-popin .25s ease; }
+  .leave b { font-size: 17px; color: var(--ink); }
+  .leave span { font-size: 13px; color: var(--ink2); }
+  .lv-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .lv-acts button { height: 44px; border-radius: 14px; font-size: 15px; background: var(--fill); color: var(--ink); }
+  .lv-acts .lv-stay { background: linear-gradient(150deg, #3b4478, #2a3263); color: #fff; }
+  .lp-mask { position: fixed; inset: 0; z-index: 40; }
+  .lp-menu { position: fixed; width: 180px; padding: 6px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 2px; animation: tv2-popin .18s ease; }
+  .lp-menu button { height: 40px; padding: 0 12px; border-radius: 10px; text-align: left; font-size: 14px; color: var(--ink); }
+  .lp-menu button:hover { background: var(--fill); }
+  .lp-menu .lp-x { color: var(--ink2); }
+}
+@keyframes tv2-fade { from { opacity: 0; } to { opacity: 1; } }
+
 .tv2b {
   .tv2-host { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
   .tb-mode { position: relative; cursor: pointer; user-select: none; }

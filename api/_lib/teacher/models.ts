@@ -32,6 +32,10 @@ const parseList = (raw: string | undefined, def: ModelSpec[]): ModelSpec[] => {
   return list.length ? list : def;
 };
 
+/** 「换个老师」（第 21 页排队超过 30 秒）：备用的排到前面 */
+export const rotate = <T>(list: T[], on?: boolean): T[] =>
+  on && list.length > 1 ? [...list.slice(1), list[0]] : list;
+
 export const MODELS = {
   recognize: () =>
     parseList(process.env.TEACHER_RECOGNIZE_MODELS, [

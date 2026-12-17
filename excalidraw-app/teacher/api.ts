@@ -145,9 +145,10 @@ export interface AskRecord {
 export type Prefs = Record<string, string | number | boolean | string[]>;
 
 export const api = {
-  recognize: (image: string, signal?: AbortSignal) =>
+  /** alt：「换个老师」，先用备用模型 */
+  recognize: (image: string, signal?: AbortSignal, alt?: boolean) =>
     post<{ problem: Recognized; model: string; ms: number; font: string }>(
-      { op: "recognize", image },
+      { op: "recognize", image, ...(alt ? { alt } : {}) },
       signal,
     ),
   list: () =>
@@ -222,8 +223,12 @@ export const planLesson = async (
   problem: Recognized,
   onEvent: (e: PlanStreamEvent) => void,
   signal: AbortSignal,
+  alt?: boolean,
 ): Promise<void> => {
-  const res = await send({ op: "plan", problem }, signal);
+  const res = await send(
+    { op: "plan", problem, ...(alt ? { alt } : {}) },
+    signal,
+  );
   if (!res.ok || !res.body) {
     throw await fail(res);
   }

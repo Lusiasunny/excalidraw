@@ -65,9 +65,20 @@ export class PlanSession {
   private listeners = new Set<(e: PlanStreamEvent) => void>();
   private ctrl = new AbortController();
 
+  /** 「换个老师」重新备过 */
+  alt = false;
+
   constructor(public problem: Recognized) {
-    planLesson(problem, (e) => this.emit(e), this.ctrl.signal).catch(
+    this.start();
+  }
+
+  private start() {
+    const signal = this.ctrl.signal;
+    planLesson(this.problem, (e) => this.emit(e), signal, this.alt).catch(
       (err: unknown) => {
+        if (signal.aborted) {
+          return;
+        }
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
@@ -77,6 +88,17 @@ export class PlanSession {
         });
       },
     );
+  }
+
+  /** 第 21 页「换个老师」：停掉这次备课，用备用模型重新备（已经来的图、状态留着） */
+  restart() {
+    if (this.events.some((e) => e.type === "done")) {
+      return;
+    }
+    this.ctrl.abort();
+    this.ctrl = new AbortController();
+    this.alt = true;
+    this.start();
   }
 
   private emit(e: PlanStreamEvent) {
@@ -550,6 +572,9 @@ export default function TeacherApp() {
             refresh();
             go({ name: "home" });
           }}
+          onAltTeacher={
+            page.session ? () => page.session?.restart() : undefined
+          }
           onReport={(id) => go({ name: "summary", id })}
           onSimilar={(id) => go({ name: "similar", id })}
         />
@@ -689,6 +714,8 @@ function Recognizing(props: {
   }>({});
   const [sec, setSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // 「换个老师」：重新认，先用备用模型
+  const [alt, setAlt] = useState(false);
   const { photo, onDone, onFull } = props;
 
   useEffect(() => {
@@ -703,7 +730,7 @@ function Recognizing(props: {
     later(5000, () =>
       setRows((r) => (r.work === "wait" ? { ...r, work: "ing" } : r)),
     );
-    api.recognize(photo, ctrl.signal).then(
+    api.recognize(photo, ctrl.signal, alt).then(
       (r) => {
         const p = r.problem;
         const kind = p.figure?.kind;
@@ -757,7 +784,7 @@ function Recognizing(props: {
       timers.forEach((t) => window.clearTimeout(t));
       window.clearInterval(iv);
     };
-  }, [photo, onDone, onFull]);
+  }, [photo, onDone, onFull, alt]);
 
   return (
     <Reading
@@ -767,6 +794,11 @@ function Recognizing(props: {
       sec={sec}
       error={error}
       onCancel={props.onCancel}
+      alt={alt}
+      onAlt={() => {
+        setSec(0);
+        setAlt(true);
+      }}
     />
   );
 }

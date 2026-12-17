@@ -618,6 +618,19 @@ describe("POST /api/lesson", () => {
     ).toBe(400);
   });
 
+  it("换个老师：识题先用备用模型", async () => {
+    const s = setup("C2");
+    const r = await s.call({
+      op: "recognize",
+      invite: me,
+      image: "data:image/jpeg;base64,AAAA",
+      alt: true,
+    });
+    expect(r.status).toBe(200);
+    const rec = s.models.calls.filter((c) => c.kind === "recognize");
+    expect(rec[0].model).toBe("glm-4.1v-thinking-flash");
+  });
+
   it("备课：SSE 先 status、figure，最后 done；存下来，「我的题」能列出、别人读不到", async () => {
     const s = setup("M2");
     const res = await s.call({ op: "plan", invite: me, problem: R.M2 });
