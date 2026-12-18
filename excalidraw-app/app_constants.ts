@@ -1,3 +1,5 @@
+import { boardIdFromUrl, boardStorageKey } from "./board/boardId";
+
 // time constants (ms)
 export const SAVE_TO_LOCAL_STORAGE_TIMEOUT = 300;
 export const INITIAL_SCENE_UPDATE_TIMEOUT = 5000;
@@ -36,13 +38,19 @@ export const FIREBASE_STORAGE_PREFIXES = {
 
 export const ROOM_ID_BYTES = 10;
 
+/** 画布存档的基础键（main 板就用它，别的板加后缀，见 board/boardId.ts） */
+export const SCENE_ELEMENTS_KEY = "excalidraw";
+
+// 每块白板（?board=xxx）各存一份画布；同一块板的几个标签页之间照旧同步
+const BOARD_ID = boardIdFromUrl();
+
 export const STORAGE_KEYS = {
-  LOCAL_STORAGE_ELEMENTS: "excalidraw",
-  LOCAL_STORAGE_APP_STATE: "excalidraw-state",
+  LOCAL_STORAGE_ELEMENTS: boardStorageKey(SCENE_ELEMENTS_KEY, BOARD_ID),
+  LOCAL_STORAGE_APP_STATE: boardStorageKey("excalidraw-state", BOARD_ID),
   LOCAL_STORAGE_COLLAB: "excalidraw-collab",
   LOCAL_STORAGE_THEME: "excalidraw-theme",
   LOCAL_STORAGE_DEBUG: "excalidraw-debug",
-  VERSION_DATA_STATE: "version-dataState",
+  VERSION_DATA_STATE: boardStorageKey("version-dataState", BOARD_ID),
   VERSION_FILES: "version-files",
 
   IDB_LIBRARY: "excalidraw-library",

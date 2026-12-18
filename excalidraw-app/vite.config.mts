@@ -151,6 +151,20 @@ export default defineConfig(({ mode }) => {
       port: Number(envVars.VITE_APP_PORT || 3000),
       // open the browser
       open: true,
+      // 本机测白板（12-18）：本机只跑页面，/api（白板、对话框、VS Code）是 Vercel 上的函数。
+      // 设了 VITE_APP_DEV_API_PROXY（例如正式站地址）就把 /api 转过去；不设就和原来一样。
+      // 用法：yarn start:board。注意转过去用的是那个站的数据和模型额度。
+      ...(process.env.VITE_APP_DEV_API_PROXY
+        ? {
+            proxy: {
+              "/api": {
+                target: process.env.VITE_APP_DEV_API_PROXY,
+                changeOrigin: true,
+                secure: true,
+              },
+            },
+          }
+        : {}),
     },
     // We need to specify the envDir since now there are no
     //more located in parallel with the vite.config.ts file but in parent dir

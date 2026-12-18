@@ -6,7 +6,8 @@ import {
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type { AppState } from "@excalidraw/excalidraw/types";
 
-import { STORAGE_KEYS } from "../app_constants";
+import { SCENE_ELEMENTS_KEY, STORAGE_KEYS } from "../app_constants";
+import { isBoardStorageKey } from "../board/boardId";
 
 export const saveUsernameToLocalStorage = (username: string) => {
   try {
@@ -97,4 +98,33 @@ export const getTotalStorageSize = () => {
     console.error(error);
     return 0;
   }
+};
+
+/**
+ * 本机所有白板的画布里用到的图片。图片存在浏览器 IndexedDB 里、各板共用；打开页面时会清掉
+ * 「一天没用过、当前画布也没用」的图片。分板以后，要把别的板用到的也算上，否则打开 A 板会删掉 B 板的图。
+ */
+export const fileIdsInAllBoards = (): string[] => {
+  const ids = new Set<string>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !isBoardStorageKey(key, SCENE_ELEMENTS_KEY)) {
+        continue;
+      }
+      try {
+        const elements = JSON.parse(localStorage.getItem(key) || "[]");
+        for (const el of Array.isArray(elements) ? elements : []) {
+          if (el?.fileId) {
+            ids.add(el.fileId);
+          }
+        }
+      } catch {
+        // 这块板的存档坏了：跳过
+      }
+    }
+  } catch (error: any) {
+    console.error(error);
+  }
+  return [...ids];
 };

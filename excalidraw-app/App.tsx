@@ -119,6 +119,7 @@ import {
 import { updateStaleImageStatuses } from "./data/FileManager";
 import { FileStatusStore } from "./data/fileStatusStore";
 import {
+  fileIdsInAllBoards,
   importFromLocalStorage,
   importUsernameFromLocalStorage,
 } from "./data/localStorage";
@@ -596,9 +597,9 @@ const ExcalidrawWrapper = () => {
               });
           }
           // on fresh load, clear unused files from IDB (from previous
-          // session)
+          // session)。每块白板各存一份画布，别的板用到的图片也不能删
           LocalData.fileStorage.clearObsoleteFiles({
-            currentFileIds: fileIds,
+            currentFileIds: [...fileIds, ...(fileIdsInAllBoards() as FileId[])],
           });
         }
       }

@@ -82,4 +82,6 @@ yarn fix             # Auto-fix formatting and linting issues
 - `phone-lab/*`、`fontlab/*`（README 除外）和 `reports/*` 是 agent / 机器人写的原文，Prettier 不格式化（见 `.eslintignore`）。
 - 白板上 agent 的条目和手放的东西（手画的、VS Code）怎么一起排、视口什么时候移，规则在 `excalidraw-app/board/boardFlow.ts` 和 `boardSync.ts` 文件头：手放的不自动挪，agent 的条目从 (0,0) 起一行一行往下、压到就往下挪；新 VS Code 接在所有内容下方；打开页面对准全部内容。服务器不知道浏览器里手画了什么，所以都在浏览器里做，不改服务器坐标（12-18 用户在正式站上：画了看不见、被 VS Code 和手画的线盖住）。
 - Playwright（无头 Chromium）画不出 Excalidraw 的直线和画笔（矩形、菱形可以；正式站旧代码也一样，不是 bug）。测试要「板上已有手画的线」时，打开页面前用 `addInitScript` 把元素写进 localStorage 的 `excalidraw`（用 sessionStorage 标记，刷新时不重复写）。另外页面刚打开时第一个快捷键收不到，先点一下画布空白处。
+- 每块白板（`?board=xxx`）各存一份本机画布（手画的、VS Code、视口）：键是 `excalidraw:board:<id>`、`excalidraw-state:board:<id>`，main（不带 `?board`）还用原来的 `excalidraw`（`excalidraw-app/board/boardId.ts`，12-18 起）。自动化测试读本机存档时要按白板取键。图片在 IndexedDB 里各板共用，清旧图片时要算上所有板用到的（`fileIdsInAllBoards`）。
+- 本机测白板：`yarn start:board`（端口 3001），`/api` 经开发服务器转到正式站（`VITE_APP_DEV_API_PROXY`，不设就不转，讲题的本机测试不受影响）。用的是正式站的数据和模型额度，测试用新的白板名；口令按网址记，`localhost` 要再输一次，或者打开 `/?board=xxx#key=口令`。
 - Codex 的 `exec` 模式会自动取消 MCP 调用，要加 `-c 'mcp_servers.board.default_tools_approval_mode="approve"'`；`kimi -p` 不能和 `--auto` 一起用。

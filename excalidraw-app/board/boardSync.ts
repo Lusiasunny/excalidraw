@@ -61,6 +61,8 @@ import type { Box, FlowMemo, FreeElement } from "./boardFlow";
 
 import type { BoardState, PlacedItem } from "../../board-core/types";
 
+export { boardIdFromUrl } from "./boardId";
+
 const FAST_MS = 1_000;
 const MEDIUM_MS = 3_000;
 const SLOW_MS = 10_000;
@@ -92,12 +94,6 @@ export const viewOffsets = (left: number = VIEW_MARGIN.left) => ({
   left,
   right: VIEW_MARGIN.right + chatPanelInset(),
 });
-
-/** 地址里的 ?board=xxx，没有就用 main */
-export const boardIdFromUrl = () => {
-  const id = new URLSearchParams(window.location.search).get("board");
-  return id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "main";
-};
 
 /** 元素占的范围 */
 const elementBox = (el: ExcalidrawElement) => getCommonBounds([el]) as Box;
