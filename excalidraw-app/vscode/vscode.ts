@@ -6,7 +6,7 @@
  *   - link 固定为占位地址 VSCODE_PLACEHOLDER_LINK
  * 预览链接带临时口令、1 小时过期，只放在内存里，每次打开时向后端要新的。
  */
-import { newEmbeddableElement } from "@excalidraw/element";
+import { getCommonBounds, newEmbeddableElement } from "@excalidraw/element";
 import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 
 import type { ExcalidrawElement } from "@excalidraw/element/types";
@@ -163,44 +163,51 @@ export const fetchPreview = ({ force = false } = {}): Promise<Preview> => {
 };
 
 // ---------------------------------------------------------------------------
-// 工具栏「VS Code」：在当前视野中央插入一个 VS Code 元素
+// 工具栏「VS Code」：插入一个 VS Code 元素，接在板上已有内容的后面（下方），视口移过去
 
 // VS Code 元素里的内容（标题栏 + VS Code）整体放大的倍数。VS Code 在 Mac 浏览器里默认
 // 编辑器 12px、界面 13px，放进白板显得太小；放大 1.25 倍后是 15px / 16px（见 VSCodeEmbed）。
 export const VSCODE_UI_SCALE = 1.25;
 
-// 选中元素时左边会出现属性面板（约 210px 宽）。屏幕够宽时，新元素放在面板右边，
+// 选中元素时左边会出现属性面板（约 210px 宽）。屏幕够宽时，视口移过去时元素放在面板右边，
 // 免得面板挡住 VS Code 左侧的图标栏和标题。单位是屏幕 px。
 const PANEL_SPACE = 240;
 const RIGHT_MARGIN = 40;
 const MIN_AREA_WIDTH = 600;
+// 视口上下留的空（工具栏、底部按钮），和白板同步移视口时一样
+const TOP_SPACE = 90;
+const BOTTOM_SPACE = 90;
+// 和上面的内容隔开多少（场景坐标）
+const GAP_ABOVE = 40;
 
-export const insertVSCodeElement = (api: ExcalidrawImperativeAPI) => {
-  const { scrollX, scrollY, zoom, width, height } = api.getAppState();
-  const besidePanel = width - PANEL_SPACE - RIGHT_MARGIN >= MIN_AREA_WIDTH;
-  // 放元素的区域（屏幕 px）：够宽就避开左侧面板，否则用中间 80%
-  const areaLeft = besidePanel ? PANEL_SPACE : width * 0.1;
-  const areaWidth = besidePanel
-    ? width - PANEL_SPACE - RIGHT_MARGIN
-    : width * 0.8;
+/**
+ * 12-18 以前放在视野中央，会直接盖住已有的内容和别的 VS Code。现在 VS Code 也是内容之一，
+ * 按先后顺序排：放在所有内容下方、和内容左边对齐（板上没东西就放在 (0,0)），再把视口移过去。
+ * 大小按 100% 缩放时正好放得下算，移过去以后就是 100%。
+ * rightInset：右边被对话框占掉的宽度（屏幕 px）。
+ */
+export const insertVSCodeElement = (
+  api: ExcalidrawImperativeAPI,
+  rightInset = 0,
+) => {
+  const { width, height } = api.getAppState();
+  const right = Math.max(RIGHT_MARGIN, rightInset + 24);
+  const besidePanel = width - PANEL_SPACE - right >= MIN_AREA_WIDTH;
+  const left = besidePanel ? PANEL_SPACE : width * 0.1;
+  const areaWidth = besidePanel ? width - PANEL_SPACE - right : width * 0.8;
   // 元素跟着放大，VS Code 里面能用的空间最多仍是 960×600
-  const elementWidth = Math.round(
-    Math.min(960 * VSCODE_UI_SCALE, areaWidth / zoom.value),
-  );
+  const elementWidth = Math.round(Math.min(960 * VSCODE_UI_SCALE, areaWidth));
   const elementHeight = Math.round(
-    Math.min(600 * VSCODE_UI_SCALE, (height * 0.8) / zoom.value),
+    Math.max(
+      240,
+      Math.min(600 * VSCODE_UI_SCALE, height - TOP_SPACE - BOTTOM_SPACE),
+    ),
   );
 
-  // 区域中央；如果那里已经有 VS Code，就往右下错开，免得完全叠在一起
-  let x = -scrollX + (areaLeft + areaWidth / 2) / zoom.value - elementWidth / 2;
-  let y = -scrollY + height / zoom.value / 2 - elementHeight / 2;
-  const existing = api.getSceneElements().filter(isVSCodeElement);
-  const isTaken = (px: number, py: number) =>
-    existing.some((el) => Math.abs(el.x - px) < 24 && Math.abs(el.y - py) < 24);
-  for (let i = 0; i < 20 && isTaken(x, y); i++) {
-    x += 40;
-    y += 40;
-  }
+  const content = api.getSceneElements().filter((el) => !el.isDeleted);
+  const [x1, , , y2] = content.length ? getCommonBounds(content) : [0, 0, 0, 0];
+  const x = content.length ? x1 : 0;
+  const y = content.length ? y2 + GAP_ABOVE : 0;
 
   const element = newEmbeddableElement({
     type: "embeddable",
@@ -219,4 +226,16 @@ export const insertVSCodeElement = (api: ExcalidrawImperativeAPI) => {
     appState: { selectedElementIds: { [element.id]: true } },
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   });
+  api.setViewport({
+    target: [x, y, x + elementWidth, y + elementHeight],
+    fit: "scale-down",
+    animation: false,
+    offsets: {
+      top: TOP_SPACE,
+      bottom: BOTTOM_SPACE,
+      left: besidePanel ? left : (width - areaWidth) / 2,
+      right: besidePanel ? right : (width - areaWidth) / 2,
+    },
+  });
+  return element;
 };

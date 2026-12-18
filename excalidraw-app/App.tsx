@@ -150,7 +150,7 @@ import "./index.scss";
 import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanner";
 import { AppSidebar } from "./components/AppSidebar";
 import { VSCodeEmbed } from "./vscode/VSCodeEmbed";
-import { BoardSync, boardIdFromUrl } from "./board/boardSync";
+import { BoardSync, boardIdFromUrl, chatPanelInset } from "./board/boardSync";
 import { ChatPanel } from "./board/ChatPanel";
 import {
   consumeAccessKeyFromUrl,
@@ -419,8 +419,9 @@ const ExcalidrawWrapper = () => {
       boardSyncRef.current = null;
     };
   }, [excalidrawAPI]);
+  // 对话框写完白板：马上拉新版本，并把视口移到这次画的条目上（用户自己让画的，要让用户看见）
   const pullBoardNow = useCallback(() => {
-    boardSyncRef.current?.pullNow();
+    void boardSyncRef.current?.pullNow(true);
   }, []);
 
   const [errorMessage, setErrorMessage] = useState("");
@@ -775,6 +776,8 @@ const ExcalidrawWrapper = () => {
     // 画布第一次 onChange 之后才往上画服务器的白板（之前初始数据还没载入）
     boardSyncRef.current?.markReady();
     boardSyncRef.current?.noteActivity();
+    // VS Code 挪动、缩放、删掉后，agent 的条目跟着重排
+    boardSyncRef.current?.noteScene(elements, appState);
 
     if (collabAPI?.isCollaborating()) {
       collabAPI.syncElements(elements);
@@ -899,7 +902,8 @@ const ExcalidrawWrapper = () => {
 
   const onInsertVSCode = useCallback(() => {
     if (excalidrawAPI) {
-      insertVSCodeElement(excalidrawAPI);
+      // 接在已有内容后面，视口移过去；右边让出开着的对话框
+      insertVSCodeElement(excalidrawAPI, chatPanelInset());
     }
   }, [excalidrawAPI]);
 

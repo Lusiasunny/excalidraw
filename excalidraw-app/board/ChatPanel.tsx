@@ -5,6 +5,7 @@
  * - 右上角（renderTopRightUI）在本应用里不总显示（第 1 课踩过），所以放右下角，避开帮助按钮。
  * - 手机上收成一个按钮，点开是底部弹出的面板。
  * - 每一步调了什么工具、成没成功、多久，都列在回复下面；白板一改就马上拉新白板。
+ * - 对话记录按白板存在本机（12-18 用户：刷新、重新打开后记录不见了），「新对话」清掉。
  */
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -31,6 +32,41 @@ interface Turn extends ChatTurn {
 }
 
 const HISTORY_TURNS = 12;
+/** 本机最多存多少条（发给模型的只有最近 HISTORY_TURNS 条） */
+const STORED_TURNS = 100;
+
+const historyKey = (boardId: string) => `board-chat:${boardId}`;
+
+/** 本机存的对话记录；坏了就当没有 */
+export const loadTurns = (boardId: string): Turn[] => {
+  try {
+    const value = JSON.parse(localStorage.getItem(historyKey(boardId)) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter(
+          (t): t is Turn =>
+            (t?.role === "user" || t?.role === "assistant") &&
+            typeof t.content === "string",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveTurns = (boardId: string, turns: Turn[]) => {
+  try {
+    if (turns.length) {
+      localStorage.setItem(
+        historyKey(boardId),
+        JSON.stringify(turns.slice(-STORED_TURNS)),
+      );
+    } else {
+      localStorage.removeItem(historyKey(boardId));
+    }
+  } catch {
+    // 存不了（隐私模式、满了）：这次页面里照样能看
+  }
+};
 
 export const ChatPanel = ({
   boardId,
@@ -44,7 +80,7 @@ export const ChatPanel = ({
   const [open, setOpen] = useState(false);
   const [hasKey, setHasKey] = useState(() => !!getAccessKey());
   const [keyInput, setKeyInput] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState<Turn[]>(() => loadTurns(boardId));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -77,6 +113,13 @@ export const ChatPanel = ({
   }, [busy]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // 回复结束（或出错、停止）后存一次；回复过程中不存半截
+  useEffect(() => {
+    if (!busy) {
+      saveTurns(boardId, turns);
+    }
+  }, [boardId, busy, turns]);
 
   const send = useCallback(async () => {
     const text = input.trim();
@@ -164,6 +207,16 @@ export const ChatPanel = ({
         <section className="board-chat__panel" aria-label="白板对话框">
           <header className="board-chat__header">
             <span>白板助手</span>
+            {!!turns.length && !busy && (
+              <button
+                type="button"
+                className="board-chat__new"
+                onClick={() => setTurns([])}
+                title="清掉这块白板的对话记录，重新开始"
+              >
+                新对话
+              </button>
+            )}
             <button
               type="button"
               className="board-chat__close"

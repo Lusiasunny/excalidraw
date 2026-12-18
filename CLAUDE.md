@@ -80,4 +80,6 @@ yarn fix             # Auto-fix formatting and linting issues
 - 第 5 项的公平性：五种方案只在「理解 + 规划」上不同，共用内核（`board-core/phone/kernel.ts`、`check.ts`）只由主会话改，改完所有方案统一重跑；`phone-lab/notes.txt` 只追加、不整理。
 - 自动化测试只用测试白板（`l2-*`、`phone-lab` 这类 id，不碰 `main`）；在云端机器上建的测试文件测完删掉（不碰 `hello.py`），测完停机并查一次状态确认是 stopped。
 - `phone-lab/*`、`fontlab/*`（README 除外）和 `reports/*` 是 agent / 机器人写的原文，Prettier 不格式化（见 `.eslintignore`）。
+- 白板上 agent 的条目和手放的东西（手画的、VS Code）怎么一起排、视口什么时候移，规则在 `excalidraw-app/board/boardFlow.ts` 和 `boardSync.ts` 文件头：手放的不自动挪，agent 的条目从 (0,0) 起一行一行往下、压到就往下挪；新 VS Code 接在所有内容下方；打开页面对准全部内容。服务器不知道浏览器里手画了什么，所以都在浏览器里做，不改服务器坐标（12-18 用户在正式站上：画了看不见、被 VS Code 和手画的线盖住）。
+- Playwright（无头 Chromium）画不出 Excalidraw 的直线和画笔（矩形、菱形可以；正式站旧代码也一样，不是 bug）。测试要「板上已有手画的线」时，打开页面前用 `addInitScript` 把元素写进 localStorage 的 `excalidraw`（用 sessionStorage 标记，刷新时不重复写）。另外页面刚打开时第一个快捷键收不到，先点一下画布空白处。
 - Codex 的 `exec` 模式会自动取消 MCP 调用，要加 `-c 'mcp_servers.board.default_tools_approval_mode="approve"'`；`kimi -p` 不能和 `--auto` 一起用。

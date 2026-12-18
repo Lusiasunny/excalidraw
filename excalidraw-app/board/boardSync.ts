@@ -7,8 +7,14 @@
  * - 作业里的时序坑：
  *   1. 画布第一次 onChange 之前不 updateScene（初始数据还没载入，会被覆盖）；
  *   2. 字体加载完（document.fonts 的 loadingdone）再画一次，文字尺寸按真字体重算；
- *   3. 白板是空的就不移动视口（对空内容做缩放会放大到 3000%）；有内容时只在第一次
- *      把视口移过去，并且最多缩到 100%（scale-down），不打扰之后的浏览。
+ *   3. 白板是空的就不移动视口（对空内容做缩放会放大到 3000%）；移视口最多放大到 100%。
+ * - 和手放的东西（手画的线框、VS Code）一起排：见 boardFlow.ts。手放的不动，agent 的条目从 (0,0)
+ *   起一行一行往下放，压到手放的东西就往下挪；VS Code 挪动、缩放、删掉后马上重排。
+ * - 视口（12-18 用户在正式站上：对话框画好了，视口没动，条目在屏幕外，看起来像「没画」）：
+ *   1. 打开页面（刷新、换一块板）：缩放到板上所有内容正好都看得见、在屏幕中间（最多 100%）；
+ *   2. 对话框写完：移到这次新加 / 改了的条目上（是用户自己让画的）；
+ *   3. 页面开着时板上变了（例如 Claude Code 经 MCP 写的），新的条目一个都不在眼前：移过去；
+ *      看得见的时候不动，不打扰之后的浏览。
  * - 第 7 项：响应里的 fonts（板上用到的自定义字体）交给 boardFonts 加载；先按已有字体画出来，
  *   新字体（或新版本）加载好后再重画一次，板上的字换成新字形。
  * - 第 5 项：屏幕窄（手机）时，条目先按方案 R 重排成适合屏宽的一列再画（phoneView.ts），只改显示；
@@ -19,12 +25,30 @@
 import {
   CaptureUpdateAction,
   convertToExcalidrawElements,
+  getCommonBounds,
 } from "@excalidraw/excalidraw";
 
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type {
+  ExcalidrawElement,
+  NonDeletedExcalidrawElement,
+} from "@excalidraw/element/types";
+import type {
+  AppState,
+  ExcalidrawImperativeAPI,
+} from "@excalidraw/excalidraw/types";
 
 import { MCP_PREFIX, toSkeletons } from "../../board-core/skeleton";
 
+import { isVSCodeElement } from "../vscode/vscode";
+
+import {
+  changedIds,
+  classifyFree,
+  flowAroundObstacles,
+  intersects,
+  itemBox,
+  unionBox,
+} from "./boardFlow";
 import { syncBoardFonts } from "./boardFonts";
 import {
   PHONE_QUERY,
@@ -32,6 +56,8 @@ import {
   phoneItems,
   phoneWidth,
 } from "./phoneView";
+
+import type { Box, FlowMemo, FreeElement } from "./boardFlow";
 
 import type { BoardState, PlacedItem } from "../../board-core/types";
 
@@ -41,34 +67,14 @@ const SLOW_MS = 10_000;
 const ACTIVE_WINDOW_MS = 60_000;
 const IDLE_AFTER_MS = 5 * 60_000;
 
-type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
+/** 移视口时四周留的空（屏幕 px）：上面是工具栏，下面是缩放、撤销和对话按钮 */
+const VIEW_MARGIN = { top: 90, bottom: 90, left: 40, right: 40 };
 
-/** 白板条目占的范围（场景坐标 [x1, y1, x2, y2]），用来把视口移过去 */
-const boundsOf = (items: PlacedItem[]) => {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const it of items) {
-    if (it.points) {
-      for (const [x, y] of it.points) {
-        xs.push(x);
-        ys.push(y);
-      }
-    } else {
-      xs.push(it.x, it.x + it.w);
-      ys.push(it.y, it.y + it.h);
-    }
-  }
-  return [
-    Math.min(...xs),
-    Math.min(...ys),
-    Math.max(...xs),
-    Math.max(...ys),
-  ] as [number, number, number, number];
-};
+type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
 
 /**
  * 对话框开着时，它浮在白板右边（宽 360 px），刚画好的条目会被它挡住一截。
- * 第一次把视口移到条目上时，把它占的宽度从右边让出来。
+ * 移视口时把它占的宽度从右边让出来。
  * 手机上对话框铺满整屏（左边缘在屏幕左半边），白板本来就看不见，不用让。
  */
 export const chatPanelInset = () => {
@@ -80,11 +86,55 @@ export const chatPanelInset = () => {
   return left > window.innerWidth / 2 ? Math.ceil(window.innerWidth - left) : 0;
 };
 
+/** 移视口时可用区域四周的空（屏幕 px），right 里含对话框 */
+export const viewOffsets = (left: number = VIEW_MARGIN.left) => ({
+  ...VIEW_MARGIN,
+  left,
+  right: VIEW_MARGIN.right + chatPanelInset(),
+});
+
 /** 地址里的 ?board=xxx，没有就用 main */
 export const boardIdFromUrl = () => {
   const id = new URLSearchParams(window.location.search).get("board");
   return id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "main";
 };
+
+/** 元素占的范围 */
+const elementBox = (el: ExcalidrawElement) => getCommonBounds([el]) as Box;
+
+const memoKey = (boardId: string) => `board-flow:${boardId}`;
+
+const loadMemo = (boardId: string): FlowMemo | null => {
+  try {
+    const value = JSON.parse(localStorage.getItem(memoKey(boardId)) ?? "");
+    if (typeof value?.at === "number" && Array.isArray(value.notes)) {
+      return { at: value.at, notes: value.notes.map(String) };
+    }
+  } catch {
+    // 没存过或坏了：这块板第一次按这套规则排
+  }
+  return null;
+};
+
+const saveMemo = (boardId: string, memo: FlowMemo) => {
+  try {
+    localStorage.setItem(memoKey(boardId), JSON.stringify(memo));
+  } catch {
+    // 存不了（隐私模式、满了）：下次手画的都按挡路算
+  }
+};
+
+/** VS Code 元素的位置和大小，变了就重排 */
+const vscodeSignature = (elements: readonly ExcalidrawElement[]) =>
+  elements
+    .filter((el) => !el.isDeleted && isVSCodeElement(el))
+    .map(
+      (el) =>
+        `${el.id}:${Math.round(el.x)}:${Math.round(el.y)}:${Math.round(
+          el.width,
+        )}:${Math.round(el.height)}`,
+    )
+    .join("|");
 
 export class BoardSync {
   private version = -1;
@@ -94,8 +144,19 @@ export class BoardSync {
   private timer: number | undefined;
   private inflight: Promise<void> | null = null;
   private lastActivity = Date.now();
-  private movedViewport = false;
   private failures = 0;
+  /** 打开页面后有没有把视口对准过板上的内容 */
+  private fitted = false;
+  /** 上一次画到画布上的白板版本（-1 = 还没画过）：用来分辨「页面开着时板上变了」 */
+  private shownVersion = -1;
+  /** 上一次画到画布上的条目（排好版的样子） */
+  private shown: PlacedItem[] = [];
+  /** 上一版白板的条目（服务器给的），用来找出新加 / 改了的 */
+  private prevItems: PlacedItem[] | null = null;
+  /** 最近一次板上变化里新加 / 改了的条目 */
+  private changed = new Set<string>();
+  /** 上一次排版时 VS Code 的位置和大小 */
+  private vscodeSig = "";
   /** 已经加载好的自定义字体：名字 → Excalidraw 字体编号 */
   private fontIds: Record<string, number> = {};
   /** 手机上：按屏宽重排过的条目（对应哪一版白板） */
@@ -131,6 +192,9 @@ export class BoardSync {
     this.ready = true;
     if (this.board) {
       this.apply(this.board);
+    } else if (this.failures) {
+      // 白板没拉到：先把本机已有的内容对准
+      this.fitAll();
     }
   }
 
@@ -143,10 +207,90 @@ export class BoardSync {
     }
   }
 
-  /** 马上拉一次（对话框写完白板时调用） */
-  pullNow() {
+  /**
+   * 画布每次变化时调用：VS Code 挪动、缩放、删掉（松手以后）就重排 agent 的条目，
+   * 让它们绕开新位置的 VS Code，或者回到让出来的地方。
+   */
+  noteScene(elements: readonly ExcalidrawElement[], appState: AppState) {
+    if (
+      !this.ready ||
+      !this.board ||
+      appState.isResizing ||
+      appState.isRotating ||
+      appState.selectedElementsAreBeingDragged ||
+      appState.newElement
+    ) {
+      return;
+    }
+    if (vscodeSignature(elements) !== this.vscodeSig) {
+      this.apply(this.board);
+    }
+  }
+
+  /**
+   * 马上拉一次（对话框写完白板时调用）。focus：拉完把视口移到这次新加 / 改了的条目上。
+   * 正在拉的那次可能是写入之前发出的，拿到的还是旧版本，所以等它回来再拉一次。
+   */
+  async pullNow(focus = false) {
     this.lastActivity = Date.now();
-    return this.poll();
+    if (this.inflight) {
+      await this.inflight;
+    }
+    await this.poll();
+    if (focus) {
+      this.focusChanged();
+    }
+  }
+
+  /** 把视口移到某块范围上：正好看得见、在中间，最多放大到 100% */
+  private focusBox(target: Box) {
+    if (!this.ready || this.api.isDestroyed) {
+      return;
+    }
+    this.api.setViewport({
+      target,
+      fit: "scale-down",
+      animation: false,
+      offsets: viewOffsets(),
+    });
+  }
+
+  /** 板上所有内容（手放的、agent 的）正好都看得见 */
+  private fitAll() {
+    const elements = this.api
+      .getSceneElements()
+      .filter((el: NonDeletedExcalidrawElement) => !el.isDeleted);
+    if (!elements.length) {
+      return;
+    }
+    this.fitted = true;
+    this.focusBox(getCommonBounds(elements) as Box);
+  }
+
+  /** 这次新加 / 改了的条目（没有就是全部 agent 的条目） */
+  private changedItems() {
+    const changed = this.shown.filter((it) => this.changed.has(it.id));
+    return changed.length ? changed : this.shown;
+  }
+
+  private focusChanged() {
+    const items = this.changedItems();
+    if (items.length) {
+      this.focusBox(unionBox(items.map(itemBox)));
+    }
+  }
+
+  /** 条目里有没有哪个在眼前（被右边的对话框挡住的不算） */
+  private anyVisible(items: PlacedItem[]) {
+    const { scrollX, scrollY, zoom, width, height } = this.api.getAppState();
+    const z = zoom.value;
+    const view: Box = [
+      -scrollX,
+      -scrollY,
+      -scrollX + (width - chatPanelInset()) / z,
+      -scrollY + height / z,
+    ];
+    return items.some((it) => intersects(itemBox(it), view));
   }
 
   private interval() {
@@ -183,7 +327,7 @@ export class BoardSync {
     }
   };
 
-  /** 屏幕在手机 / 桌面之间切换：按新的宽窄重画，视口重新对准内容 */
+  /** 屏幕在手机 / 桌面之间切换：按新的宽窄重画，视口重新对准所有内容 */
   private onScreenChange = async () => {
     this.phoneMode = isPhoneScreen();
     const board = this.board;
@@ -194,8 +338,8 @@ export class BoardSync {
       await this.preparePhone(board);
     }
     if (this.ready && this.board === board) {
-      this.movedViewport = false;
       this.apply(board);
+      this.fitAll();
     }
   };
 
@@ -264,6 +408,9 @@ export class BoardSync {
       void this.loadFonts(board);
     } catch {
       this.failures++;
+      if (this.ready && !this.fitted && !this.board) {
+        this.fitAll();
+      }
     }
   }
 
@@ -275,36 +422,66 @@ export class BoardSync {
     }
   }
 
+  /** agent 的条目和手放的东西一起排（boardFlow.ts） */
+  private layout(board: BoardState, scene: readonly ExcalidrawElement[]) {
+    const raw = this.displayItems(board);
+    const free: FreeElement[] = scene
+      .filter((el) => !el.isDeleted && !el.id.startsWith(MCP_PREFIX))
+      .map((el) => ({
+        id: el.id,
+        box: elementBox(el),
+        updated: el.updated,
+        vscode: isVSCodeElement(el),
+      }));
+    const agentShown = scene
+      .filter((el) => !el.isDeleted && el.id.startsWith(MCP_PREFIX))
+      .map(elementBox);
+    const { obstacles, notes } = classifyFree(
+      free,
+      agentShown,
+      loadMemo(this.boardId),
+    );
+    saveMemo(this.boardId, { at: Date.now(), notes });
+    return flowAroundObstacles(raw, obstacles);
+  }
+
   private apply(board: BoardState) {
     if (this.api.isDestroyed) {
       return;
     }
-    const items = this.displayItems(board);
+    const scene = this.api.getSceneElementsIncludingDeleted();
+    const others = scene.filter((el) => !el.id.startsWith(MCP_PREFIX));
+    const items = this.layout(board, scene);
     const skeletons = toSkeletons(items, {
       fontIds: this.fontIds,
     }) as unknown as Skeletons;
     const fresh = convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });
-    const others = this.api
-      .getSceneElementsIncludingDeleted()
-      .filter((el) => !el.id.startsWith(MCP_PREFIX));
     this.api.updateScene({
       elements: [...others, ...fresh],
       captureUpdate: CaptureUpdateAction.NEVER,
     });
-    if (!this.movedViewport && fresh.length) {
-      this.movedViewport = true;
-      const humanDrawn = others.some((el) => !el.isDeleted);
-      if (!humanDrawn) {
-        const right = chatPanelInset();
-        this.api.setViewport({
-          target: boundsOf(items),
-          fit: "scale-down",
-          animation: false,
-          ...(right ? { offsets: { right: right + 24 } } : {}),
-        });
-      }
+    this.vscodeSig = vscodeSignature(others);
+
+    const newVersion = board.version !== this.shownVersion;
+    // 页面开着时板上变了（不是刚打开页面拉到的第一版）
+    const liveChange = newVersion && this.shownVersion !== -1;
+    if (newVersion) {
+      this.changed = changedIds(this.prevItems, board.items);
+      this.prevItems = board.items;
+    }
+    this.shownVersion = board.version;
+    this.shown = items;
+
+    if (!this.fitted) {
+      this.fitAll();
+    } else if (
+      liveChange &&
+      this.changed.size &&
+      !this.anyVisible(this.changedItems())
+    ) {
+      this.focusChanged();
     }
   }
 }
