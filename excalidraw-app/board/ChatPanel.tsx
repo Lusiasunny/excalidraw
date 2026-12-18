@@ -10,6 +10,7 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { noteMachineUse } from "../vscode/machineIdle";
 import {
   getAccessKey,
   onAccessKeyChange,
@@ -24,6 +25,9 @@ import type { ChatEvent } from "../../board-core/types";
 import type { ChatTurn } from "./chatClient";
 
 type Step = Extract<ChatEvent, { type: "step" }>;
+
+/** 在云端机器上干活的工具（machine_status 只查状态，不算） */
+const MACHINE_TOOL = /^(code_|editor_setup$)/;
 
 interface Turn extends ChatTurn {
   steps?: Step[];
@@ -152,6 +156,10 @@ export const ChatPanel = ({
         onEvent: (e) => {
           if (e.type === "step") {
             updateLast((t) => ({ ...t, steps: [...(t.steps ?? []), e] }));
+            // 白板助手在云端机器上跑了代码：机器是它开的，3 分钟没人用了也要关
+            if (MACHINE_TOOL.test(e.tool)) {
+              noteMachineUse("chat");
+            }
           } else if (e.type === "board") {
             onBoardChanged();
           } else if (e.type === "text") {

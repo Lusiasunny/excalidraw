@@ -5,6 +5,8 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 
+import { markMachineUse } from "./store.js";
+
 const OPENLABS_API = "https://openlabs.live/api/builder-sandbox/v1";
 export const CS_VERSION = "4.146.0";
 export const CS_PORT = 8080;
@@ -78,6 +80,8 @@ export const exec = async (
   } = {},
 ): Promise<ExecResult> => {
   const { startIfStopped, ...body } = opts;
+  // 在机器上跑命令就算「机器在用」：页面上 VS Code 3 分钟没用要关机时，后端据此判断别处是否在用
+  await markMachineUse();
   for (let attempt = 0; ; attempt++) {
     try {
       return await openlabs(
@@ -227,6 +231,29 @@ if marker not in s and anchor in s:
 PY
 `;
 
+/**
+ * 「3 分钟没用就断开」：VS Code 在 iframe 里（跨域），白板页面看不到里面的按键和鼠标。
+ * 往启动页里再加一小段脚本：有按键、点击、滚轮、鼠标移动时，最多每 5 秒告诉父页面一次
+ * （postMessage，只有事件名，不带内容）。做法和 PATCH_DARK_START 一样：有标记就跳过、
+ * 留 .orig 备份、找不到插入位置就不改（页面那边退回「焦点在 VS Code 里就算在用」）。
+ */
+export const ACTIVITY_SCRIPT = `(function(){var p=window.parent;if(!p||p===window)return;var last=0;function send(e){try{p.postMessage({type:"excalidraw-vscode",event:e},"*")}catch(x){}}function act(){var n=Date.now();if(n-last<5000)return;last=n;send("activity")}["keydown","pointerdown","pointermove","wheel"].forEach(function(t){window.addEventListener(t,act,{capture:true,passive:true})});send("ready")})()`;
+export const PATCH_ACTIVITY = `
+python3 - "${CS_DIR}/lib/vscode/out/vs/code/browser/workbench/workbench.html" <<'PY' || true
+import os, shutil, sys
+p = sys.argv[1]
+marker = "<!-- excalidraw-vscode: activity -->"
+anchor = '<meta id="vscode-workbench-web-configuration" data-settings="{{WORKBENCH_WEB_CONFIGURATION}}">'
+s = open(p).read()
+if marker not in s and anchor in s:
+    if not os.path.exists(p + ".orig"):
+        shutil.copy(p, p + ".orig")
+    script = '<script nonce="{{WORKBENCH_SCRIPT_NONCE}}">' + r'''${ACTIVITY_SCRIPT}''' + '</script>'
+    with open(p, "w") as f:
+        f.write(s.replace(anchor, anchor + "\\n\\t\\t" + marker + "\\n\\t\\t" + script, 1))
+PY
+`;
+
 // 只装一次：装好留标记，之后用户自己卸载了也不装回来（和设置一样，不覆盖用户的选择）。
 // 装不上（比如扩展市场连不上）不影响打开 VS Code，只是没有运行按钮，下次再试
 const INSTALL_EXTENSIONS = `
@@ -350,6 +377,7 @@ if [ ! -x "${CS_DIR}/bin/code-server" ]; then
   rm -rf "$T" || { echo INSTALL_FAILED; exit 2; }
 fi
 ${PATCH_DARK_START}
+${PATCH_ACTIVITY}
 ${INSTALL_EXTENSIONS}
 ${APPLY_DEFAULTS}
 command -v tmux >/dev/null 2>&1 || (nohup bash -c '${ENSURE_TMUX.replace(

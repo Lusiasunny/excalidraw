@@ -133,6 +133,11 @@ const requestPreview = async (): Promise<Preview> => {
   return { url: data.url, expiresAt: data.expiresAt };
 };
 
+/** 机器因为 3 分钟没用被关了：手上的链接打不开了，下次连接要新的 */
+export const forgetPreview = () => {
+  cachedPreview = null;
+};
+
 /**
  * 拿一个可用的预览链接。force=true 时不用缓存：机器停了、链接过期时用它，
  * 后端会重新开机、启动 code-server、换新链接。

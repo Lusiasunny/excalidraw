@@ -6,6 +6,8 @@
  * Excalidraw 的嵌入元素没激活时整块不接收鼠标事件（点中间才激活）。
  * 这里让标题栏始终「透传」给画布（按住标题栏就能拖动元素），
  * 而标题栏上的按钮、口令输入框、重试按钮始终可以直接点。
+ *
+ * 3 分钟没用就断开（去掉 iframe）并请求关机，点「重试」重新连上：规则见 machineIdle.ts。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -17,6 +19,14 @@ import {
   VSCODE_UI_SCALE,
   VSCodeApiError,
 } from "./vscode";
+import {
+  noteMachineResumed,
+  noteMachineUse,
+  onIdleEvent,
+  registerVSCodeFrame,
+} from "./machineIdle";
+
+import type { StopResult } from "./machineIdle";
 
 import type { CSSProperties } from "react";
 
@@ -26,7 +36,9 @@ type ViewState =
   | { status: "needKey"; wrongKey: boolean }
   // network：请求没拿到任何回应（断网、代理没就绪）。只有这种错误会自动重连；
   // 后端回了错误（额度用完、OpenLabs 出错等）不自动重试，免得反复开机。retrying：自动重连正在试
-  | { status: "error"; message: string; network: boolean; retrying?: boolean };
+  | { status: "error"; message: string; network: boolean; retrying?: boolean }
+  // 3 分钟没用，断开了。stop：关机请求的结果，还没回来时是 undefined
+  | { status: "idle"; stop?: StopResult };
 
 // 连不上后端时自动重连：3、6、12、24 秒后各试一次，之后每 30 秒一次；
 // 网络恢复（online 事件）、切回这个标签页时马上试。标签页看不见时不试，免得没人看时开机占额度
@@ -146,6 +158,22 @@ const LoadingMessage = ({ startedAt }: { startedAt: number }) => {
   );
 };
 
+const idleNote = (stop?: StopResult) => {
+  if (!stop) {
+    return "正在关机，省下机器时长…";
+  }
+  if (stop.stopped) {
+    return "机器已关，文件都还在。点「重试」重新开机连上（约 10–20 秒）";
+  }
+  if (stop.stopped === false && stop.reason === "in_use") {
+    return "别处（别的页面或白板助手）还在用这台机器，没有关机。点「重试」马上连上";
+  }
+  if (stop.stopped === false) {
+    return "机器已经停了。点「重试」重新开机连上（约 10–20 秒）";
+  }
+  return "没能关机（平台在没人用 30 分钟后会自动关）。点「重试」重新连上";
+};
+
 const AccessKeyForm = ({ wrongKey }: { wrongKey: boolean }) => {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -198,45 +226,67 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
   );
   const viewRef = useRef(view);
   viewRef.current = view;
+  // 同时改 viewRef：事件监听里要马上看到新状态，不能等 React 重新渲染
+  const show = useCallback((next: ViewState) => {
+    viewRef.current = next;
+    setView(next);
+  }, []);
   const mountedRef = useRef(true);
 
   /** quiet：自动重连用，先留在出错画面显示「正在重连…」，QUIET_MS 后还没结果才换成「正在启动」 */
-  const connect = useCallback(async (force: boolean, quiet = false) => {
-    const startedAt = Date.now();
-    let loadingTimer = 0;
-    if (quiet) {
-      setView((v) => (v.status === "error" ? { ...v, retrying: true } : v));
-      loadingTimer = window.setTimeout(() => {
-        if (mountedRef.current) {
-          setView({ status: "loading", startedAt });
+  const connect = useCallback(
+    async (force: boolean, quiet = false) => {
+      const startedAt = Date.now();
+      // 开机要 10–20 秒，这段时间也算在用，不会刚开就因为「3 分钟没用」被关
+      noteMachineUse("connect");
+      let loadingTimer = 0;
+      if (quiet) {
+        const current = viewRef.current;
+        if (current.status === "error") {
+          show({ ...current, retrying: true });
         }
-      }, QUIET_MS);
-    } else {
-      setView({ status: "loading", startedAt });
-    }
-    try {
-      const { url } = await fetchPreview({ force });
-      if (mountedRef.current) {
-        setView({ status: "ready", url });
-      }
-    } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
-      if (error instanceof VSCodeApiError && error.status === 401) {
-        setView({ status: "needKey", wrongKey: error.hadKey });
+        loadingTimer = window.setTimeout(() => {
+          if (mountedRef.current) {
+            show({ status: "loading", startedAt });
+          }
+        }, QUIET_MS);
       } else {
-        setView({
-          status: "error",
-          message:
-            error instanceof VSCodeApiError ? error.message : "出错了，请重试",
-          network: error instanceof VSCodeApiError && error.status === 0,
-        });
+        show({ status: "loading", startedAt });
       }
-    } finally {
-      window.clearTimeout(loadingTimer);
-    }
-  }, []);
+      try {
+        const { url } = await fetchPreview({ force });
+        if (mountedRef.current) {
+          show({ status: "ready", url });
+          if (force) {
+            // 用户点了重试 / 重新连接：其余因为 3 分钟没用断开的元素跟着连（用同一个链接）。
+            // 只在用户点的时候发，跟着连的元素自己连上后不再发，免得互相触发
+            noteMachineResumed();
+          } else {
+            noteMachineUse("connect");
+          }
+        }
+      } catch (error) {
+        if (!mountedRef.current) {
+          return;
+        }
+        if (error instanceof VSCodeApiError && error.status === 401) {
+          show({ status: "needKey", wrongKey: error.hadKey });
+        } else {
+          show({
+            status: "error",
+            message:
+              error instanceof VSCodeApiError
+                ? error.message
+                : "出错了，请重试",
+            network: error instanceof VSCodeApiError && error.status === 0,
+          });
+        }
+      } finally {
+        window.clearTimeout(loadingTimer);
+      }
+    },
+    [show],
+  );
 
   // 连不上后端时自动重连（见 RETRY_FIRST_MS）。不带 force：链接缓存在点「重试」时已清掉，
   // 而几个元素都在重连时，第一个连上后其余的直接用它拿到的链接，不会各自开一次
@@ -276,9 +326,32 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
 
   useEffect(() => {
     mountedRef.current = true;
+    // 标签页看不见时（比如浏览器恢复上次的标签页）先不连，免得没人看时开机占额度
+    const connectWhenVisible = () => {
+      if (!document.hidden) {
+        document.removeEventListener("visibilitychange", connectWhenVisible);
+        if (getAccessKey() && viewRef.current.status === "loading") {
+          connect(false);
+        }
+      }
+    };
     if (getAccessKey()) {
-      connect(false);
+      if (document.hidden) {
+        document.addEventListener("visibilitychange", connectWhenVisible);
+      } else {
+        connect(false);
+      }
     }
+    const unsubscribeIdle = onIdleEvent((e) => {
+      const status = viewRef.current.status;
+      if (e.type === "idle" && status === "ready") {
+        show({ status: "idle" });
+      } else if (e.type === "stopResult" && status === "idle") {
+        show({ status: "idle", stop: e });
+      } else if (e.type === "resumed" && status === "idle") {
+        connect(false);
+      }
+    });
     // 在任一 VS Code 元素里输入口令（或打开带口令的链接）后，正在等口令的元素都自动连接
     const unsubscribe = onAccessKeyChange(() => {
       if (viewRef.current.status === "needKey") {
@@ -288,8 +361,26 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
     return () => {
       mountedRef.current = false;
       unsubscribe();
+      unsubscribeIdle();
+      document.removeEventListener("visibilitychange", connectWhenVisible);
     };
-  }, [connect]);
+  }, [connect, show]);
+
+  const readyUrl = view.status === "ready" ? view.url : null;
+
+  // 连着的时候点中间激活元素（要开始用 VS Code 了）也算在用
+  useEffect(() => {
+    if (active && readyUrl) {
+      noteMachineUse("vscode");
+    }
+  }, [active, readyUrl]);
+
+  // iframe 出现时登记：收 VS Code 里报上来的操作、看焦点在不在里面
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  useEffect(() => {
+    const frame = iframeRef.current;
+    return readyUrl && frame ? registerVSCodeFrame(frame) : undefined;
+  }, [readyUrl]);
 
   return (
     <div style={styles.frame}>
@@ -299,6 +390,7 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
           <span style={styles.barHint}>
             {view.status === "ready" &&
               (active ? "使用中 · 点白板空白处退出" : "点中间开始使用")}
+            {view.status === "idle" && "3 分钟没用，已断开"}
           </span>
           {view.status !== "needKey" && (
             <button
@@ -315,6 +407,7 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
         <div style={styles.body}>
           {view.status === "ready" && (
             <iframe
+              ref={iframeRef}
               key={view.url}
               src={view.url}
               title="VS Code"
@@ -328,6 +421,19 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
           )}
           {view.status === "needKey" && (
             <AccessKeyForm wrongKey={view.wrongKey} />
+          )}
+          {view.status === "idle" && (
+            <div style={styles.message}>
+              <div>3 分钟没有使用，已断开连接</div>
+              <div style={styles.muted}>{idleNote(view.stop)}</div>
+              <button
+                type="button"
+                style={styles.button}
+                onClick={() => connect(true)}
+              >
+                重试
+              </button>
+            </div>
           )}
           {view.status === "error" && (
             <div style={styles.message}>

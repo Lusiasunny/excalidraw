@@ -155,6 +155,42 @@ export const redisStore: Store = {
   },
 };
 
+// ---------------------------------------------------------------- 云端机器最近一次被用的时间
+
+/**
+ * machine:lastUse = 最近一次有人用云端机器的时间（毫秒）。三处会更新：
+ * 在机器上跑命令（exec，包括对话框和 MCP 的 code_* 工具、打开 VS Code）、
+ * 页面上 VS Code 里有操作（浏览器每 30 秒最多报一次）。
+ * 页面上 VS Code 3 分钟没用、要关机时，后端先看它：别处 3 分钟内用过就不关。
+ */
+const MACHINE_USE_KEY = "machine:lastUse";
+// 只往后挪：晚到的旧报告（idleMs 大）不会把别人刚报的时间改早
+const MACHINE_USE_MAX = `
+local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+if tonumber(ARGV[1]) > cur then redis.call('SET', KEYS[1], ARGV[1], 'EX', 86400) end
+return 1
+`;
+
+/** 记一次「机器在用」。idleMs：这次操作发生在多久以前。没配 Upstash（本地测试）或写失败都不影响调用方 */
+export const markMachineUse = async (idleMs = 0) => {
+  if (!(process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL)) {
+    return;
+  }
+  try {
+    const at = Date.now() - Math.max(0, Math.min(idleMs, 10 * 60_000));
+    await redis().eval(MACHINE_USE_MAX, [MACHINE_USE_KEY], [String(at)]);
+  } catch (error) {
+    console.error(
+      "[store] markMachineUse failed:",
+      error instanceof Error ? error.message.slice(0, 200) : "",
+    );
+  }
+};
+
+/** 最近一次用机器的时间（毫秒），没有记录是 0 */
+export const machineLastUse = async () =>
+  Number((await redis().get<string>(MACHINE_USE_KEY)) ?? 0) || 0;
+
 // ---------------------------------------------------------------- 内存（测试用）
 
 export const memoryStore = (): Store & { boards: Map<string, string> } => {
