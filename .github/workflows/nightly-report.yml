@@ -21,6 +21,11 @@ on:
     # UTC 16:20 = 北京 00:20：前一天刚过完，写前一天的白板日报（只跑白板日报，不跑学习报告）。
     - cron: "20 16 * * *"
   workflow_dispatch:
+    inputs:
+      board_only:
+        description: 只写白板日报（不跑讲题学习报告）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -64,7 +69,7 @@ jobs:
       # 这一步出错只在运行页面标红，不挡下面提交日报。
       - name: Learning report and review
         # 00:20 那次只写白板日报：学习报告按「跑的那天」算，过了零点再跑会写成新的一天
-        if: github.event_name != 'schedule' || github.event.schedule == '50 14 * * *'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.board_only) || github.event.schedule == '50 14 * * *'
         continue-on-error: true
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
