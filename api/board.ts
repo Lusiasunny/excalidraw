@@ -4,14 +4,41 @@
  * - 版本号没变：204（只读 1 条 Redis 命令）；
  * - 变了：200 { id, version, mode, items, fonts }，items 是排好版的条目，浏览器自己转成 Excalidraw 元素；
  *   fonts 是板上用到的自定义字体（第 7 项）的编号和最新版本地址，浏览器据此加载字体。
+ * GET /api/board?id=main&image=<条目 id>&v=<sha> — 程序画的图（第 9 条，见 _lib/run-board.ts）。
+ *   v 对得上才给（内容不变，浏览器永久缓存）；对不上回 404，浏览器下次拉到新白板再要。
  *
  * 只读、不带密钥：白板内容本来就显示在公开页面上；写入只能走 /api/mcp（要密钥）或对话框（要口令）。
  */
 import { fontsForBoard, redisFontStore } from "./_lib/fonts.js";
-import { redisStore } from "./_lib/store.js";
+import { readBoardImage } from "./_lib/run-board.js";
+import { redisKv, redisStore } from "./_lib/store.js";
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SHA = /^[0-9a-f]{64}$/;
 const NO_STORE = { "Cache-Control": "no-store" };
+
+const serveImage = async (boardId: string, itemId: string, v: string) => {
+  if (!ITEM_ID.test(itemId) || !SHA.test(v)) {
+    return Response.json(
+      { error: "bad_image", message: "image 或 v 的格式不对" },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  const img = await readBoardImage(redisKv, boardId, itemId);
+  if (!img || img.sha !== v) {
+    return Response.json(
+      { error: "image_not_found", message: "没有这张图（或已经换成新的了）" },
+      { status: 404, headers: NO_STORE },
+    );
+  }
+  return new Response(new Uint8Array(img.bytes), {
+    headers: {
+      "Content-Type": img.mime,
+      "Cache-Control": "private, max-age=31536000, immutable",
+    },
+  });
+};
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -24,6 +51,10 @@ export async function GET(request: Request) {
   }
   const since = Number(url.searchParams.get("since") ?? "-1");
   try {
+    const image = url.searchParams.get("image");
+    if (image !== null) {
+      return await serveImage(id, image, url.searchParams.get("v") ?? "");
+    }
     const version = await redisStore.readVersion(id);
     if (version === since) {
       return new Response(null, { status: 204, headers: NO_STORE });

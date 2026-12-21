@@ -21,6 +21,7 @@
  * 结果只取决于条目和规划，可重复、可测试。
  */
 import { FIGURE_MIN_W, figureSize } from "../figureItem.js";
+import { IMAGE_MIN_W, imageSize } from "../imageItem.js";
 import { PAD } from "../layout.js";
 import {
   fontKeyOf,
@@ -160,6 +161,15 @@ const minCellWidth = (item: ItemInput, text: string, fontSize: number) => {
           PHONE_WIDTH - 2 * PHONE_MARGIN,
         ),
       );
+    case "image":
+      // 图片同上
+      return Math.max(
+        IMAGE_MIN_W,
+        Math.min(
+          imageSize(item.image, Infinity).w,
+          PHONE_WIDTH - 2 * PHONE_MARGIN,
+        ),
+      );
     case "note":
     case "code":
     case "box":
@@ -236,6 +246,10 @@ export const measureCell = (
     case "figure": {
       // 图按格子宽等比缩小（不放大），没有文字
       const { w, h } = figureSize(item.program, cellW);
+      return { lines: [], fontSize, w: Math.min(Math.floor(cellW), w), h };
+    }
+    case "image": {
+      const { w, h } = imageSize(item.image, cellW);
       return { lines: [], fontSize, w: Math.min(Math.floor(cellW), w), h };
     }
     case "box":

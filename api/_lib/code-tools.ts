@@ -9,6 +9,7 @@
  * - code_run：危险命令闸门（只看文本，不开机）→ CPU 闸门 → 确认 tmux 会话 → 往 VS Code 终端（tmux 会话 main）里敲命令 →
  *   在机器上每 0.1 秒查结束标记，最多等 25 秒 → 返回最后 16 KB 输出和退出码。
  *   终端正在跑别的程序（比如 http.server）时开一个新的 tmux 窗口，不打进那个程序。
+ *   跑完了顺便列出这次新出现的图片（第 9 条：带 boardId 时 server.ts 取回来放上白板，见 run-board.ts）。
  *
  * 路径一律限定在 ~/project 里：拒绝绝对路径和 ..，在机器上再用 realpath 查一遍（防符号链接）。
  */
@@ -290,13 +291,22 @@ fi
 `;
 };
 
-/** 看结束标记、打印结果（code_run 和 code_run_status 共用） */
+/** 跑完后在 ~/project 里找这次新出现或改过的图片（第 9 条：放上白板），最多列这么多个 */
+const MAX_LISTED_IMAGES = 8;
+
+/**
+ * 看结束标记、打印结果（code_run 和 code_run_status 共用）。
+ * 跑完了还列出比 .cmd 新的图片（IMG=字节数 相对路径）；跳过隐藏目录、node_modules、虚拟环境
+ */
 const waitAndReport = (run: string, waitSec: number) => `
 for i in $(seq 1 ${
   waitSec * 10
 }); do [ -f "${run}.exit" ] && break; sleep 0.1; done
 [ -f "${run}.exit" ] && echo "EXIT=$(cat "${run}.exit")"
 echo "LOG_BYTES=$(stat -c %s "${run}.log" 2>/dev/null || echo 0)"
+if [ -f "${run}.exit" ]; then
+  find "$HOME/project" -maxdepth 4 \\( -name node_modules -o -name '.?*' -o -name __pycache__ -o -name venv \\) -prune -o -type f -newer "${run}.cmd" \\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' \\) -printf 'IMG=%s %P\\n' 2>/dev/null | head -n ${MAX_LISTED_IMAGES}
+fi
 echo "---MCP-LOG---"
 tail -c ${TAIL_BYTES} "${run}.log" 2>/dev/null
 exit 0
@@ -308,6 +318,10 @@ const parseRunOutput = (runId: string, out: string) => {
   const logBytes = Number(lineValue(head, "LOG_BYTES") ?? 0);
   const where = lineValue(head, "WHERE");
   const output = cleanTerminalText(rest.join("---MCP-LOG---\n"));
+  const images = [...head.matchAll(/^IMG=(\d+) (.+)$/gm)].map((m) => ({
+    path: m[2].trim(),
+    size: Number(m[1]),
+  }));
   return {
     runId,
     finished: exitCode !== undefined,
@@ -316,14 +330,52 @@ const parseRunOutput = (runId: string, out: string) => {
     output,
     truncated: logBytes > TAIL_BYTES,
     log: `~/.mcp-runs/${runId}.log`,
+    ...(images.length ? { images } : {}),
   };
+};
+
+export type RunResult = ReturnType<typeof parseRunOutput> & { note?: string };
+
+/**
+ * 从机器上取图片文件（一次 exec）。paths 是 waitAndReport 列出来的 ~/project 相对路径；
+ * 再查一遍不含 ..、不是绝对路径。取不到的文件跳过
+ */
+export const fetchProjectFiles = async (
+  paths: string[],
+): Promise<Array<{ path: string; bytes: Uint8Array }>> => {
+  const safe = paths.filter(
+    (p) => p && !p.startsWith("/") && !p.split("/").includes(".."),
+  );
+  if (!safe.length) {
+    return [];
+  }
+  const script = safe
+    .map(
+      (p, i) =>
+        `echo "---F ${i}"; base64 -w0 "$HOME/project/"${shq(
+          p,
+        )} 2>/dev/null; echo`,
+    )
+    .join("\n");
+  const res = await exec(`${script}\nexit 0`, { timeout: 30 });
+  const out = res.result ?? "";
+  const files: Array<{ path: string; bytes: Uint8Array }> = [];
+  for (const part of out.split(/^---F /m).slice(1)) {
+    const nl = part.indexOf("\n");
+    const i = Number(part.slice(0, nl));
+    const b64 = part.slice(nl + 1).trim();
+    if (safe[i] && b64) {
+      files.push({ path: safe[i], bytes: Buffer.from(b64, "base64") });
+    }
+  }
+  return files;
 };
 
 export const codeRun = async (args: {
   command: string;
   cwd?: string;
   wait?: number;
-}) => {
+}): Promise<RunResult> => {
   const command = args.command.trim();
   if (!command) {
     throw new ToolError("命令是空的");
@@ -411,7 +463,10 @@ ${waitAndReport(run, waitSec)}`;
       };
 };
 
-export const codeRunStatus = async (args: { runId: string; wait?: number }) => {
+export const codeRunStatus = async (args: {
+  runId: string;
+  wait?: number;
+}): Promise<RunResult> => {
   if (!/^r[0-9a-z]{6,24}$/.test(args.runId)) {
     throw new ToolError(
       "runId 格式不对（code_run 返回的 runId，例如 r1abc2de3f4a5b）",

@@ -30,6 +30,7 @@ import {
   codeRunStatus,
   codeWrite,
   editorSetup,
+  fetchProjectFiles,
   machineStatus,
 } from "./code-tools.js";
 import {
@@ -41,13 +42,22 @@ import {
   redisFontStore,
 } from "./fonts.js";
 import { withHooks } from "./hooks.js";
-import { emptyBoard, redisStore } from "./store.js";
+import {
+  MAX_IMAGE_BYTES,
+  MAX_RUN_IMAGES,
+  MAX_RUN_IMAGE_TOTAL,
+  forgetRunBoard,
+  postRunToBoard,
+  runBoardOf,
+} from "./run-board.js";
+import { emptyBoard, redisKv, redisStore } from "./store.js";
 
 import type { JevAsk } from "../../board-core/phone/types.js";
 import type { NearGuess } from "./attach-notes.js";
 import type { WriteReport } from "./board-ops.js";
 import type { FontStore } from "./fonts.js";
-import type { RunRecord, Store } from "./store.js";
+import type { RunResult } from "./code-tools.js";
+import type { Kv, RunRecord, Store } from "./store.js";
 import type {
   McpServer,
   StandardSchemaWithJSON,
@@ -62,12 +72,14 @@ export const SERVER_INSTRUCTIONS = `这是一块 Excalidraw 白板和一台云�
   同一个 id 再写一次就是修改。箭头 from/to 填条目 id；便签 note 用 near 指向它解释的条目（忘了写，服务器会按内容猜一个）。
   函数图像、几何图、电路图用 figure 条目：program 写几行图程序，服务器算点、画轴、检查（写法见 board_write 的 program 参数）。
 - 代码：code_write 写进 ~/project 并在 VS Code 里打开；code_run 在 VS Code 的终端里运行并返回输出。
+  code_run 带上 boardId（用户正在看的那块白板），运行结果会自动变成一张卡片放在白板上 VS Code 旁边、用箭头连上，
+  程序画出的图片（png/jpg/gif）也会放上去；不用再 board_write 抄一遍输出。
 - 字体：font_list 看已上线的自定义字体；font_publish 发布新版本（拿一次性上传地址）；条目的 style.font 写字体名就用它。`;
 
-const boardId = z
+const boardIdText = z
   .string()
-  .regex(/^[A-Za-z0-9_-]{1,64}$/, "只能用字母、数字、_、-，最多 64 个字符")
-  .describe("白板 id，例如 main。必须给，没有默认值");
+  .regex(/^[A-Za-z0-9_-]{1,64}$/, "只能用字母、数字、_、-，最多 64 个字符");
+const boardId = boardIdText.describe("白板 id，例如 main。必须给，没有默认值");
 
 const itemId = z
   .string()
@@ -173,6 +185,14 @@ export interface BoardServerOptions {
   origin?: string;
   /** 给没写 near 的便签猜 near 用的 Jev；不给就从环境变量建，null = 不猜 */
   jev?: JevAsk | null;
+  /** 第 9 条：程序画的图、没跑完的运行挂在哪块板（默认 Upstash） */
+  kv?: Kv;
+  /** 测试用：换掉在云端机器上跑命令、取文件的函数 */
+  code?: {
+    run?: typeof codeRun;
+    status?: typeof codeRunStatus;
+    fetchFiles?: typeof fetchProjectFiles;
+  };
 }
 
 type Ctx = {
@@ -207,6 +227,65 @@ export const registerBoardTools = (
   const store = opts.store ?? redisStore;
   const fontStore = opts.fontStore ?? redisFontStore;
   const jev = opts.jev === undefined ? jevFromEnv() : opts.jev;
+  const kv = opts.kv ?? redisKv;
+  const runOnMachine = opts.code?.run ?? codeRun;
+  const runStatus = opts.code?.status ?? codeRunStatus;
+  const fetchFiles = opts.code?.fetchFiles ?? fetchProjectFiles;
+
+  /**
+   * 第 9 条：把运行结果放上白板（run-board.ts）。图片按大小挑：单张太大、超过张数或合计上限的跳过。
+   * 放不上不影响 code_run 本身的结果，只在返回里说明原因
+   */
+  const runToBoard = async (
+    boardId: string,
+    command: string,
+    result: RunResult,
+  ) => {
+    try {
+      const pick: string[] = [];
+      const skipped: string[] = [];
+      let total = 0;
+      for (const img of result.images ?? []) {
+        if (img.size > MAX_IMAGE_BYTES) {
+          skipped.push(
+            `${img.path}（${Math.round(img.size / 1000)} KB，超过 ${
+              MAX_IMAGE_BYTES / 1000
+            } KB）`,
+          );
+        } else if (
+          pick.length >= MAX_RUN_IMAGES ||
+          total + img.size > MAX_RUN_IMAGE_TOTAL
+        ) {
+          skipped.push(`${img.path}（一次最多放 ${MAX_RUN_IMAGES} 张）`);
+        } else {
+          pick.push(img.path);
+          total += img.size;
+        }
+      }
+      const images =
+        result.finished && pick.length ? await fetchFiles(pick) : [];
+      const posted = await postRunToBoard({
+        store,
+        kv,
+        boardId,
+        run: { ...result, command },
+        images,
+      });
+      const allSkipped = [...skipped, ...(posted.imagesSkipped ?? [])];
+      return {
+        ...posted,
+        ...(allSkipped.length ? { imagesSkipped: allSkipped } : {}),
+        note: "运行结果已放在白板上 VS Code 旁边（卡片 vscode-run，图片 vscode-img-*），不用再抄到白板上",
+      };
+    } catch (error) {
+      return {
+        boardId,
+        error: `运行结果没能放上白板：${
+          error instanceof Error ? error.message.slice(0, 200) : String(error)
+        }`,
+      };
+    }
+  };
   const originOf = (ctx: Ctx) => {
     const req = ctx?.http?.req;
     if (req) {
@@ -433,9 +512,22 @@ export const registerBoardTools = (
           .max(MAX_WAIT_SEC)
           .optional()
           .describe(`最多等几秒，默认 ${MAX_WAIT_SEC}`),
+        boardId: boardIdText
+          .optional()
+          .describe(
+            "用户正在看的白板 id。给了就把运行结果（卡片 + 程序画的图片）自动放到这块白板上 VS Code 旁边",
+          ),
       }),
     },
-    codeRun,
+    async (args) => {
+      const result = await runOnMachine(args);
+      return args.boardId
+        ? {
+            ...result,
+            board: await runToBoard(args.boardId, args.command.trim(), result),
+          }
+        : result;
+    },
   );
 
   define(
@@ -451,10 +543,34 @@ export const registerBoardTools = (
           .max(MAX_WAIT_SEC)
           .optional()
           .describe("还没跑完时最多再等几秒，默认 0"),
+        boardId: boardIdText
+          .optional()
+          .describe(
+            "白板 id。code_run 时给过 boardId 的不用再给，跑完会自动更新白板上的结果卡片",
+          ),
       }),
-      annotations: { readOnlyHint: true },
     },
-    codeRunStatus,
+    async (args) => {
+      const result = await runStatus(args);
+      if (!result.finished) {
+        return result;
+      }
+      // code_run 没跑完时记过挂在哪块板；这次跑完了，更新那张卡片
+      const linked = await runBoardOf(kv, args.runId);
+      const boardId = args.boardId ?? linked?.boardId;
+      if (!boardId) {
+        return result;
+      }
+      const board = await runToBoard(
+        boardId,
+        linked?.command ?? "(code_run)",
+        result,
+      );
+      if (linked && !("error" in board)) {
+        await forgetRunBoard(kv, args.runId);
+      }
+      return { ...result, board };
+    },
   );
 
   define(

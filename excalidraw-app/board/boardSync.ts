@@ -19,6 +19,10 @@
  *   新字体（或新版本）加载好后再重画一次，板上的字换成新字形。
  * - 第 5 项：屏幕窄（手机）时，条目先按方案 R 重排成适合屏宽的一列再画（phoneView.ts），只改显示；
  *   屏幕宽窄变了（转屏、拉窗口）就按新的宽窄重画。
+ * - 第 9 条：运行结果卡片、程序画的图（dock 条目）放在 VS Code 右边，从 VS Code 画箭头连过去
+ *   （boardFlow.ts 的 dockToVSCode；箭头只在这个浏览器里画，id 是 mcp___dock-link）。
+ *   图片条目的内容按 sha 从 /api/board?image= 下载，addFiles 放进画布（同一张图只下一次）。
+ *   手机上不挂（VS Code 不跟着手机重排），照服务器的顺序排在最后。
  * - 已知限制：在画布上拖动 mcp_ 元素，下一次服务器改版会被覆盖（单向同步，作业不要求回写）。
  *   手机上人手画的元素（例如 VS Code）还在桌面坐标，不跟着重排。
  */
@@ -30,10 +34,13 @@ import {
 
 import type {
   ExcalidrawElement,
+  FileId,
   NonDeletedExcalidrawElement,
 } from "@excalidraw/element/types";
 import type {
   AppState,
+  BinaryFileData,
+  DataURL,
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
 
@@ -44,6 +51,7 @@ import { isVSCodeElement } from "../vscode/vscode";
 import {
   changedIds,
   classifyFree,
+  dockToVSCode,
   flowAroundObstacles,
   intersects,
   itemBox,
@@ -72,7 +80,7 @@ const IDLE_AFTER_MS = 5 * 60_000;
 /** 移视口时四周留的空（屏幕 px）：上面是工具栏，下面是缩放、撤销和对话按钮 */
 const VIEW_MARGIN = { top: 90, bottom: 90, left: 40, right: 40 };
 
-type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
+type Skeletons = NonNullable<Parameters<typeof convertToExcalidrawElements>[0]>;
 
 /**
  * 对话框开着时，它浮在白板右边（宽 360 px），刚画好的条目会被它挡住一截。
@@ -97,6 +105,17 @@ export const viewOffsets = (left: number = VIEW_MARGIN.left) => ({
 
 /** 元素占的范围 */
 const elementBox = (el: ExcalidrawElement) => getCommonBounds([el]) as Box;
+
+/** 从 VS Code 指向结果卡片的箭头（只在浏览器里画；条目 id 不能含 __，所以不会和 agent 的撞） */
+export const DOCK_LINK_ID = `${MCP_PREFIX}__dock-link`;
+
+const blobToDataURL = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 
 const memoKey = (boardId: string) => `board-flow:${boardId}`;
 
@@ -155,6 +174,8 @@ export class BoardSync {
   private vscodeSig = "";
   /** 已经加载好的自定义字体：名字 → Excalidraw 字体编号 */
   private fontIds: Record<string, number> = {};
+  /** 图片（按 sha）：正在下 / 下好了 / 下不了（下不了的过 30 秒再试） */
+  private files = new Map<string, "loading" | "ready" | number>();
   /** 手机上：按屏宽重排过的条目（对应哪一版白板） */
   private phone: { board: BoardState; items: PlacedItem[] } | null = null;
   private phoneMode = isPhoneScreen();
@@ -418,7 +439,7 @@ export class BoardSync {
     }
   }
 
-  /** agent 的条目和手放的东西一起排（boardFlow.ts） */
+  /** agent 的条目和手放的东西一起排（boardFlow.ts）；link = VS Code 到结果卡片的箭头 */
   private layout(board: BoardState, scene: readonly ExcalidrawElement[]) {
     const raw = this.displayItems(board);
     const free: FreeElement[] = scene
@@ -438,7 +459,73 @@ export class BoardSync {
       loadMemo(this.boardId),
     );
     saveMemo(this.boardId, { at: Date.now(), notes });
-    return flowAroundObstacles(raw, obstacles);
+    // 挂到最后一个 VS Code 旁边（一般只有一个）；手机上不挂
+    const vscodes = scene.filter((el) => !el.isDeleted && isVSCodeElement(el));
+    const target = vscodes[vscodes.length - 1];
+    if (!target || this.phoneMode || !raw.some((it) => it.dock)) {
+      return { items: flowAroundObstacles(raw, obstacles), link: null };
+    }
+    const vbox = elementBox(target);
+    const dock = dockToVSCode(
+      raw,
+      vbox,
+      obstacles.filter((o) => o.some((v, i) => v !== vbox[i])),
+    );
+    return {
+      items: [
+        ...flowAroundObstacles(dock.rest, [...obstacles, ...dock.boxes]),
+        ...dock.docked,
+      ],
+      link: dock.link,
+    };
+  }
+
+  /** 板上图片条目的内容：没下过的去下，下好了 addFiles，画布自己会重画 */
+  private loadImages(items: PlacedItem[]) {
+    const have = this.api.getFiles();
+    for (const it of items) {
+      const sha = it.type === "image" ? it.image?.sha : undefined;
+      if (!sha) {
+        continue;
+      }
+      const state = this.files.get(sha);
+      if (have[sha]) {
+        this.files.set(sha, "ready");
+        continue;
+      }
+      if (
+        state === "loading" ||
+        state === "ready" ||
+        (typeof state === "number" && Date.now() - state < 30_000)
+      ) {
+        continue;
+      }
+      this.files.set(sha, "loading");
+      const url = `/api/board?id=${encodeURIComponent(
+        this.boardId,
+      )}&image=${encodeURIComponent(it.id)}&v=${sha}`;
+      void fetch(url)
+        .then(async (res) => {
+          if (!res.ok) {
+            throw new Error(String(res.status));
+          }
+          const blob = await res.blob();
+          const file: BinaryFileData = {
+            id: sha as FileId,
+            mimeType: (it.image?.mime ??
+              blob.type) as BinaryFileData["mimeType"],
+            dataURL: (await blobToDataURL(blob)) as DataURL,
+            created: Date.now(),
+          };
+          if (!this.api.isDestroyed) {
+            this.api.addFiles([file]);
+          }
+          this.files.set(sha, "ready");
+        })
+        .catch(() => {
+          this.files.set(sha, Date.now());
+        });
+    }
   }
 
   private apply(board: BoardState) {
@@ -447,10 +534,29 @@ export class BoardSync {
     }
     const scene = this.api.getSceneElementsIncludingDeleted();
     const others = scene.filter((el) => !el.id.startsWith(MCP_PREFIX));
-    const items = this.layout(board, scene);
+    const { items, link } = this.layout(board, scene);
     const skeletons = toSkeletons(items, {
       fontIds: this.fontIds,
     }) as unknown as Skeletons;
+    if (link) {
+      const [[x0, y0], [x1, y1]] = link;
+      skeletons.push({
+        type: "arrow",
+        id: DOCK_LINK_ID,
+        x: x0,
+        y: y0,
+        points: [
+          [0, 0],
+          [x1 - x0, y1 - y0],
+        ],
+        strokeColor: "#495057",
+        endArrowhead: "arrow",
+        startArrowhead: null,
+        roundness: null,
+        customData: { mcp: true },
+      } as unknown as Skeletons[number]);
+    }
+    this.loadImages(items);
     const fresh = convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });

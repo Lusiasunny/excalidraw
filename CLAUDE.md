@@ -77,6 +77,8 @@ yarn fix             # Auto-fix formatting and linting issues
 - 改了 Vercel 环境变量要重新部署才生效：`vercel redeploy <当前正式部署的地址>`（同一个提交会照常构建）。不要用空提交，空提交会被忽略构建跳过。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
 - 免费模型高峰期常回 429（智谱 1305 = 平台太忙，不是我们的并发）。对话框已有：按 Retry-After 重试两次、`CHAT_MODEL` 可写模型列表（前一个 429 就换下一个）、工具跑完后 429 就停下说明。换模型前先用同一句话实测几次（速度和画出来的条目都要看），不要凭感觉换。
 - 便签没写 `near` 时，`board_write` 写入前问 Jev 一次它解释的是谁，有把握就补上 `near`（`api/_lib/attach-notes.ts`，第 5 项 12-21 加难重测的结论；要 Vercel 的 `JEV_API_KEY` + `JEV_BASE_URL`，缺一个就不问）。单测里 `registerBoardTools` 要传 `jev`（假的或 `null`），不要让测试去连真 Jev。
+- `code_run` 带 `boardId`（对话框自动带）时，结果自动上白板（`api/_lib/run-board.ts`，第 9 条）：结果卡片 id 固定 `vscode-run`、每次覆盖；程序画的图（`~/project` 里比这次 `.cmd` 新的 png/jpg/gif，单张 ≤ 700 KB、一次 ≤ 4 张）存 Redis `boardimg:{板}:{条目}`，浏览器从 `/api/board?image=` 按 sha 下载。这些条目带 `dock: "vscode"`：服务器排在最后，浏览器挂到 VS Code 右边、画箭头连上（`boardFlow.ts` 的 `dockToVSCode`），板上没有 VS Code 或在手机上就照服务器的位置。模型在 `board_write` 里写不了 `image` 类型。
+- 在 JS 模板字符串里写 shell：`\(`、`\n` 要写成 `\\(`、`\\n`，否则 shell 收到的是裸括号、真换行（12-21 `find \( … \)` 就是这样写坏的，靠 eslint 的 no-useless-escape 警告才发现）。改了这类脚本，把生成的命令打印出来看一眼。
 - 手机竖屏（≤600 px）上白板会按方案 R 重排（`excalidraw-app/board/phoneView.ts`）。**截手机排版的图要加 `?layout=original`**，否则各方案的结果又被 R 重排一遍，所有截图都长得像 R（12-09 出过，看基线那列才发现）。
 - 部署后的页面没有 `window.h`（只有开发模式有）。在预览 / 正式站上写自动化检查，用截图、请求记录或 DOM，不要等 `window.h`。
 - 第 5 项的公平性：五种方案只在「理解 + 规划」上不同，共用内核（`board-core/phone/kernel.ts`、`check.ts`）只由主会话改，改完所有方案统一重跑；`phone-lab/notes.txt` 只追加、不整理。

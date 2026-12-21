@@ -15,7 +15,14 @@ export const ITEM_TYPES = [
   "arrow",
   "figure",
 ] as const;
-export type ItemType = typeof ITEM_TYPES[number];
+/**
+ * 只有服务器自己写的类型（模型在 board_write 里写不了）：
+ * image = 程序画出的图片（第 9 条：code_run 跑完，~/project 里新出现的图片）。
+ */
+export const SERVER_ITEM_TYPES = ["image"] as const;
+export type ItemType =
+  | typeof ITEM_TYPES[number]
+  | typeof SERVER_ITEM_TYPES[number];
 
 export const LAYOUT_MODES = ["document", "grid", "flow"] as const;
 export type LayoutMode = typeof LAYOUT_MODES[number];
@@ -54,7 +61,26 @@ export interface ItemInput {
   near?: string;
   /** figure：图程序（函数图、几何图、电路图，见 board-core/figureItem.ts） */
   program?: string;
+  /** image：图片的内容指纹、格式、原始像素大小、文件名（图片本身另存，见 api/_lib/run-board.ts） */
+  image?: ItemImage;
+  /**
+   * 第 9 条：挂在 VS Code 旁边（运行结果卡片、程序画的图）。只有服务器写。
+   * 服务器排版把它们排在最后；浏览器里板上有 VS Code 时，把它们挪到 VS Code 右边并画箭头连上
+   * （excalidraw-app/board/boardFlow.ts 的 dockToVSCode）。
+   */
+  dock?: "vscode";
   style?: ItemStyle;
+}
+
+export interface ItemImage {
+  /** 内容的 sha256（十六进制），也是浏览器里的文件 id */
+  sha: string;
+  mime: "image/png" | "image/jpeg" | "image/gif";
+  /** 原始像素宽高 */
+  w: number;
+  h: number;
+  /** ~/project 里的相对路径，例如 plot.png */
+  name: string;
 }
 
 /** 排好版之后的条目：服务端算出的几何信息都在这里 */

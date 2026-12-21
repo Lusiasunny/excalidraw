@@ -220,7 +220,7 @@ export const boardSummary = (board: BoardState) =>
                 i.label ? ` "${short(i.label, 40)}"` : ""
               }`
             : `${i.id} ${i.type}${i.near ? ` near=${i.near}` : ""} "${short(
-                i.text ?? i.items?.join(" / ") ?? i.program,
+                i.text ?? i.items?.join(" / ") ?? i.program ?? i.image?.name,
                 80,
               ).replace(/\n/g, " ")}" @(${Math.round(i.x)},${Math.round(i.y)})`,
         )

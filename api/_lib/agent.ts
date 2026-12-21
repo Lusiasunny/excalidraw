@@ -85,6 +85,8 @@ export const systemPrompt = (boardId: string, summary: string) =>
   图程序的写法见 board_write 的 program 参数；工具说图程序有错时照着改了再写。
 - 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
 - 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
+  code_run 跑完，结果会自动变成一张卡片放在白板上 VS Code 旁边（id vscode-run），程序画的图片也会自动放上去；
+  不要再用 board_write 把输出抄一遍。用户明确要便签时再写 note，near 写 vscode-run。
 
 白板现在的内容（每行一个条目：id 类型 文字 @位置）：
 ${summary}
@@ -431,8 +433,13 @@ export const runDialog = async (opts: RunDialogOptions) => {
         const t0 = Date.now();
         const parsed = parseToolArgs(call.function.arguments);
         const args = "args" in parsed ? parsed.args : {};
-        // 对话框只改它旁边这块白板
-        if ("boardId" in args || call.function.name.startsWith("board_")) {
+        // 对话框只改它旁边这块白板；跑代码的结果也放到这块白板上（第 9 条）
+        if (
+          "boardId" in args ||
+          call.function.name.startsWith("board_") ||
+          call.function.name === "code_run" ||
+          call.function.name === "code_run_status"
+        ) {
           args.boardId = opts.boardId;
         }
         // 参数修不好：不调工具，把原因直接告诉模型
@@ -455,13 +462,15 @@ export const runDialog = async (opts: RunDialogOptions) => {
           ms: Date.now() - t0,
           ...(ok ? {} : { note: text.slice(0, 200) }),
         });
-        if (
-          ok &&
-          call.function.name.startsWith("board_") &&
-          call.function.name !== "board_read"
-        ) {
+        const writesBoard =
+          (call.function.name.startsWith("board_") &&
+            call.function.name !== "board_read") ||
+          call.function.name.startsWith("code_run");
+        if (ok && writesBoard) {
           try {
-            const version = JSON.parse(text).version;
+            const parsedText = JSON.parse(text);
+            // board_* 的版本号在最外层，code_run 的在 board 里
+            const version = parsedText.board?.version ?? parsedText.version;
             if (typeof version === "number") {
               opts.emit({ type: "board", version });
             }

@@ -1,8 +1,10 @@
 import { layoutBoard } from "../../board-core/layout";
 
 import {
+  DOCK_GAP_X,
   changedIds,
   classifyFree,
+  dockToVSCode,
   flowAroundObstacles,
   intersects,
   itemBox,
@@ -166,5 +168,92 @@ describe("changedIds（新加 / 改了的条目，视口移到它们上面）", 
 
   it("第一次（没有上一版）：全部都算", () => {
     expect(changedIds(null, agentBoard()).size).toBe(7);
+  });
+});
+
+describe("dockToVSCode（第 9 条：运行结果挂在 VS Code 旁边）", () => {
+  const runBoard = () =>
+    agentBoard([
+      {
+        id: "vscode-run",
+        type: "code",
+        text: "$ python3 fib.py\n0 1 1 2 3 5 8 13 21 34\n— 退出码 0",
+        dock: "vscode",
+      },
+      {
+        id: "vscode-img-1",
+        type: "image",
+        dock: "vscode",
+        image: {
+          sha: "a".repeat(64),
+          mime: "image/png",
+          w: 640,
+          h: 480,
+          name: "plot.png",
+        },
+      },
+      { id: "n", type: "note", text: "斐波那契前 10 项", near: "vscode-run" },
+    ]);
+  /** VS Code 在 agent 内容下面（新插入的 VS Code 接在所有内容后面） */
+  const vscode: Box = [0, 600, 1000, 1240];
+
+  it("没有挂件：原样返回、不画箭头", () => {
+    const items = agentBoard();
+    const r = dockToVSCode(items, vscode, []);
+    expect(r.rest).toBe(items);
+    expect(r.docked).toEqual([]);
+    expect(r.link).toBeNull();
+  });
+
+  it("卡片、便签、图片排成一列放在 VS Code 右边，顶端对齐；箭头从 VS Code 右边连到卡片左边", () => {
+    const r = dockToVSCode(runBoard(), vscode, []);
+    const card = byId(r.docked, "vscode-run");
+    const img = byId(r.docked, "vscode-img-1");
+    const note = byId(r.docked, "n");
+    // 卡片和它的便签一组，左上角对齐到 VS Code 右边
+    const group = [itemBox(card), itemBox(note)];
+    expect(Math.min(...group.map((b) => b[0]))).toBe(vscode[2] + DOCK_GAP_X);
+    expect(Math.min(...group.map((b) => b[1]))).toBe(vscode[1]);
+    // 图片在下面
+    expect(img.y).toBeGreaterThan(Math.max(...group.map((b) => b[3])));
+    expect(img.x).toBe(vscode[2] + DOCK_GAP_X);
+    // 箭头
+    const [from, to] = r.link!;
+    expect(from[0]).toBeCloseTo(vscode[2] + 4);
+    expect(to[0]).toBeCloseTo(card.x - 4);
+    expect(to[1]).toBeGreaterThan(card.y);
+    expect(to[1]).toBeLessThan(card.y + card.h);
+    // 其余条目原样
+    expect(r.rest.map((i) => i.id)).toEqual([
+      "h",
+      "p",
+      "a",
+      "b",
+      "c",
+      "ab",
+      "bc",
+    ]);
+  });
+
+  it("右边有手画的东西：这一列挪到它下面，谁都不压谁", () => {
+    const drawn: Box = [1050, 560, 1500, 900];
+    const r = dockToVSCode(runBoard(), vscode, [drawn]);
+    expect(hitsAny(r.docked, [drawn])).toEqual([]);
+    for (const b of r.boxes) {
+      expect(intersects(b, vscode)).toBe(false);
+    }
+  });
+
+  it("其余条目绕开 VS Code 和挂件那一列后，没有任何重叠", () => {
+    const items = runBoard();
+    const r = dockToVSCode(items, vscode, []);
+    const rest = flowAroundObstacles(r.rest, [vscode, ...r.boxes]);
+    const all = [...rest, ...r.docked].filter((i) => i.type !== "arrow");
+    expect(hitsAny(rest, [vscode, ...r.boxes])).toEqual([]);
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        expect(intersects(itemBox(all[i]), itemBox(all[j]))).toBe(false);
+      }
+    }
   });
 });

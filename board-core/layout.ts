@@ -9,6 +9,7 @@
  * 每次写入都把整块白板重新排一遍：结果只取决于条目和顺序，所以可重复、可测试。
  */
 import { figureSize } from "./figureItem.js";
+import { imageSize } from "./imageItem.js";
 import {
   fontKeyOf,
   lineHeightPx,
@@ -144,6 +145,10 @@ export const sizeNode = (
     }
     case "figure": {
       const { w, h } = figureSize(item.program, maxW);
+      return { item, lines: [], fontSize, w, h };
+    }
+    case "image": {
+      const { w, h } = imageSize(item.image, maxW);
       return { item, lines: [], fontSize, w, h };
     }
     case "box":
@@ -586,7 +591,11 @@ export const layoutBoard = (
   mode: LayoutMode = "document",
   width = CANVAS_WIDTH,
 ): PlacedItem[] => {
-  const items = withSeq(input).sort((a, b) => a.seq - b.seq);
+  // 挂在 VS Code 旁边的（第 9 条）排在最后：浏览器把它们挪走时，中间不会空出一块
+  const docked = (i: ItemInput) => (i.dock ? 1 : 0);
+  const items = withSeq(input).sort(
+    (a, b) => docked(a) - docked(b) || a.seq - b.seq,
+  );
   const nodes = items.filter((i) => i.type !== "arrow");
   const arrows = validArrows(items);
   const byId = new Map(nodes.map((n) => [n.id, n]));

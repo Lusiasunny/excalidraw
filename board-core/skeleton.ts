@@ -190,7 +190,8 @@ export const toSkeletons = (
           i.type === "box" ||
           i.type === "note" ||
           i.type === "code" ||
-          i.type === "figure",
+          i.type === "figure" ||
+          i.type === "image",
       )
       .map((i) => i.id),
   );
@@ -280,6 +281,22 @@ export const toSkeletons = (
         break;
       case "figure":
         out.push(...figureSkeletons(it));
+        break;
+      case "image":
+        // 图片内容另外下载（浏览器用 addFiles 按 fileId 放进去），没下好之前显示空白占位
+        if (it.image) {
+          out.push({
+            type: "image",
+            id,
+            x: it.x,
+            y: it.y,
+            width: it.w,
+            height: it.h,
+            fileId: it.image.sha,
+            status: "saved",
+            customData,
+          });
+        }
         break;
       case "arrow": {
         const pts = it.points ?? [];

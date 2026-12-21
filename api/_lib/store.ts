@@ -220,3 +220,48 @@ export const memoryStore = (): Store & { boards: Map<string, string> } => {
   };
   return store;
 };
+
+// ---------------------------------------------------------------- 小块数据（图片、运行记录挂哪块板）
+
+/**
+ * 键值存储：程序画的图（boardimg:{白板}:{条目}）、没跑完的 code_run 挂在哪块白板上（runboard:{runId}）。
+ * 见 run-board.ts。
+ */
+export interface Kv {
+  get(key: string): Promise<string | null>;
+  /** ttlSec 不给就一直留着 */
+  set(key: string, value: string, ttlSec?: number): Promise<void>;
+  del(key: string): Promise<void>;
+}
+
+export const redisKv: Kv = {
+  async get(key) {
+    return (await redis().get<string>(key)) ?? null;
+  },
+  async set(key, value, ttlSec) {
+    if (ttlSec) {
+      await redis().set(key, value, { ex: ttlSec });
+    } else {
+      await redis().set(key, value);
+    }
+  },
+  async del(key) {
+    await redis().del(key);
+  },
+};
+
+export const memoryKv = (): Kv & { data: Map<string, string> } => {
+  const data = new Map<string, string>();
+  return {
+    data,
+    async get(key) {
+      return data.get(key) ?? null;
+    },
+    async set(key, value) {
+      data.set(key, value);
+    },
+    async del(key) {
+      data.delete(key);
+    },
+  };
+};
