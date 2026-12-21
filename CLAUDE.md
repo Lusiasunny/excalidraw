@@ -76,6 +76,7 @@ yarn fix             # Auto-fix formatting and linting issues
 - GitHub 定时任务不要排在整点：文档写明整点负载最高，定时会推迟、太忙时直接丢掉（12-09 排在 UTC 15:00 的日报一次都没跑，工作流本身是 active、手动触发成功）。新加定时任务后要等第一次定时运行真的出现再算完成，手动触发只能证明流程能跑。GitHub 的定时实际常晚好几个小时（12-11–12-21 晚 4.5–21 小时），不能靠它准时：日报按固定的北京自然日统计、文件名用统计的那天、缺了自动补（`scripts/nightly-report.mjs` 开头），排在北京 00:20；22:50 那次只为讲题学习报告保留。
 - 改了 Vercel 环境变量要重新部署才生效：`vercel redeploy <当前正式部署的地址>`（同一个提交会照常构建）。不要用空提交，空提交会被忽略构建跳过。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
 - 免费模型高峰期常回 429（智谱 1305 = 平台太忙，不是我们的并发）。对话框已有：按 Retry-After 重试两次、`CHAT_MODEL` 可写模型列表（前一个 429 就换下一个）、工具跑完后 429 就停下说明。换模型前先用同一句话实测几次（速度和画出来的条目都要看），不要凭感觉换。
+- 便签没写 `near` 时，`board_write` 写入前问 Jev 一次它解释的是谁，有把握就补上 `near`（`api/_lib/attach-notes.ts`，第 5 项 12-21 加难重测的结论；要 Vercel 的 `JEV_API_KEY` + `JEV_BASE_URL`，缺一个就不问）。单测里 `registerBoardTools` 要传 `jev`（假的或 `null`），不要让测试去连真 Jev。
 - 手机竖屏（≤600 px）上白板会按方案 R 重排（`excalidraw-app/board/phoneView.ts`）。**截手机排版的图要加 `?layout=original`**，否则各方案的结果又被 R 重排一遍，所有截图都长得像 R（12-09 出过，看基线那列才发现）。
 - 部署后的页面没有 `window.h`（只有开发模式有）。在预览 / 正式站上写自动化检查，用截图、请求记录或 DOM，不要等 `window.h`。
 - 第 5 项的公平性：五种方案只在「理解 + 规划」上不同，共用内核（`board-core/phone/kernel.ts`、`check.ts`）只由主会话改，改完所有方案统一重跑；`phone-lab/notes.txt` 只追加、不整理。

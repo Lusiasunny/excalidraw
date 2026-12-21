@@ -9,6 +9,12 @@ import { z } from "zod";
 import { ITEM_TYPES, LAYOUT_MODES } from "../../board-core/types.js";
 
 import {
+  guessNear,
+  jevFromEnv,
+  notesWithoutNear,
+  withNear,
+} from "./attach-notes.js";
+import {
   applyDelete,
   applyLayout,
   applyWrite,
@@ -36,6 +42,8 @@ import {
 import { withHooks } from "./hooks.js";
 import { emptyBoard, redisStore } from "./store.js";
 
+import type { JevAsk } from "../../board-core/phone/types.js";
+import type { NearGuess } from "./attach-notes.js";
 import type { WriteReport } from "./board-ops.js";
 import type { FontStore } from "./fonts.js";
 import type { RunRecord, Store } from "./store.js";
@@ -50,7 +58,7 @@ export const SERVER_INFO = { name: "excalidraw-board", version: "1.0.0" };
 
 export const SERVER_INSTRUCTIONS = `这是一块 Excalidraw 白板和一台云端机器（带 VS Code）。
 - 白板：只写「有类型的条目」，位置由服务器排版，不要给坐标。每个工具都要给 boardId（例如 main）。
-  同一个 id 再写一次就是修改。箭头 from/to 填条目 id；便签 note 用 near 指向它解释的条目。
+  同一个 id 再写一次就是修改。箭头 from/to 填条目 id；便签 note 用 near 指向它解释的条目（忘了写，服务器会按内容猜一个）。
 - 代码：code_write 写进 ~/project 并在 VS Code 里打开；code_run 在 VS Code 的终端里运行并返回输出。
 - 字体：font_list 看已上线的自定义字体；font_publish 发布新版本（拿一次性上传地址）；条目的 style.font 写字体名就用它。`;
 
@@ -156,6 +164,8 @@ export interface BoardServerOptions {
   client?: string;
   /** 拼上传地址用的站点地址；HTTP 连接从请求里取，进程内连接用这个或 PUBLIC_ORIGIN */
   origin?: string;
+  /** 给没写 near 的便签猜 near 用的 Jev；不给就从环境变量建，null = 不猜 */
+  jev?: JevAsk | null;
 }
 
 type Ctx = {
@@ -189,6 +199,7 @@ export const registerBoardTools = (
 ) => {
   const store = opts.store ?? redisStore;
   const fontStore = opts.fontStore ?? redisFontStore;
+  const jev = opts.jev === undefined ? jevFromEnv() : opts.jev;
   const originOf = (ctx: Ctx) => {
     const req = ctx?.http?.req;
     if (req) {
@@ -254,13 +265,52 @@ export const registerBoardTools = (
       }),
     },
     async (args) => {
+      // 先按这次写入试排一遍，找出没写 near 的便签，问 Jev 它们解释的是谁（见 attach-notes.ts）。
+      // 试排出错（参数不对等）就不问，下面真正写入时会把错误原样报给模型
+      let guess: NearGuess = { near: {}, asked: [] };
+      if (jev && args.items.some((i) => i.type === "note" && !i.near)) {
+        try {
+          const trial = applyWrite(
+            await store.readBoard(args.boardId),
+            args.items,
+            args.layout,
+          ).board.items;
+          guess = await guessNear(
+            trial,
+            notesWithoutNear(args.items, trial),
+            jev,
+          );
+        } catch {
+          // 试排失败：照原样写
+        }
+      }
       let report: WriteReport = { added: [], updated: [] };
       const board = await store.updateBoard(args.boardId, (current) => {
-        const result = applyWrite(current, args.items, args.layout);
+        const items = withNear(
+          args.items,
+          guess.near,
+          current.items.map((i) => i.id),
+        );
+        const result = applyWrite(current, items, args.layout);
         report = result.report;
         return result.board;
       });
-      return { ...summary(board), ...report };
+      const filled = Object.fromEntries(
+        Object.entries(guess.near).filter(
+          ([id, to]) => board.items.find((i) => i.id === id)?.near === to,
+        ),
+      );
+      return {
+        ...summary(board),
+        ...report,
+        ...(Object.keys(filled).length
+          ? {
+              nearFilled: filled,
+              nearNote:
+                "这些便签没写 near，服务器按内容判断了它们解释的条目，已放在那个条目旁边；不对就用 board_write 改 near",
+            }
+          : {}),
+      };
     },
   );
 

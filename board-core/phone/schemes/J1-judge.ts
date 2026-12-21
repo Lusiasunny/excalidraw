@@ -152,7 +152,8 @@ const ruleEmphasis = (g: Graph, id: string): 0 | 1 | 2 => {
 
 // ---------------------------------------------------------------- 问 Jev
 
-const stateOf = (g: Graph) => ({
+/** 整板条目和箭头（Jev 的 state）。服务端写入时补 near 也用它（api/_lib/attach-notes.ts） */
+export const stateOf = (g: Graph) => ({
   task: "把这块白板排到 375 px 宽的手机竖屏上。下面是白板上的全部条目：seq 是写入顺序，x/y/w/h 是桌面版排好的位置（px），arrows 是箭头。",
   items: g.nodes.map((n) => ({
     id: n.id,
