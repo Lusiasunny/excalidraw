@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 
 import { boardSummary } from "./board-ops.js";
+import { scopedStore } from "./board-scope.js";
 import { SERVER_INFO, registerBoardTools } from "./server.js";
 import { redisStore } from "./store.js";
 
@@ -160,9 +161,13 @@ export const plainText = (s: string) =>
     .trim();
 
 /** 进程内连上同一个白板服务器 */
-export const connectBoard = async (store: Store) => {
+export const connectBoard = async (store: Store, account?: string | null) => {
   const server = new McpServer(SERVER_INFO);
-  registerBoardTools(server, { store, client: "dialog" });
+  registerBoardTools(server, {
+    store,
+    client: "dialog",
+    ...(account !== undefined ? { account } : {}),
+  });
   const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: "dialog", version: "1.0.0" });
@@ -247,6 +252,8 @@ export const modelConfig = (
 
 export interface RunDialogOptions {
   boardId: string;
+  /** 第 8 条：登录的账号，只读写这个账号的白板（board-scope.ts）；不给 = 主人（测试） */
+  account?: string | null;
   messages: ChatMessage[];
   emit: (e: AgentEvent) => void;
   /** 模型服务的 /chat/completions 地址，默认 AI Gateway */
@@ -284,7 +291,7 @@ export const runDialog = async (opts: RunDialogOptions) => {
   const requestTimeout = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   let current = 0;
   const doFetch = opts.fetchImpl ?? fetch;
-  const client = await connectBoard(store);
+  const client = await connectBoard(store, opts.account);
   let steps = 0;
   try {
     const { tools } = await client.listTools();
@@ -296,7 +303,9 @@ export const runDialog = async (opts: RunDialogOptions) => {
         parameters: t.inputSchema,
       },
     }));
-    const board = await store.readBoard(opts.boardId);
+    const board = await scopedStore(store, opts.account).readBoard(
+      opts.boardId,
+    );
     const history: ModelMessage[] = [
       {
         role: "system",

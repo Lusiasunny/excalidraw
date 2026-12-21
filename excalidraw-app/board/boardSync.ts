@@ -23,6 +23,8 @@
  *   （boardFlow.ts 的 dockToVSCode；箭头只在这个浏览器里画，id 是 mcp___dock-link）。
  *   图片条目的内容按 sha 从 /api/board?image= 下载，addFiles 放进画布（同一张图只下一次）。
  *   手机上不挂（VS Code 不跟着手机重排），照服务器的顺序排在最后。
+ * - 第 7、8 条：白板要登录才看得到，只看得到自己账号的。没登录（接口回 401）就把画布上 agent 的条目
+ *   拿掉、停止轮询，等登录；登录或换了账号就从头拉一遍（换账号 = 换了一批白板）。
  * - 已知限制：在画布上拖动 mcp_ 元素，下一次服务器改版会被覆盖（单向同步，作业不要求回写）。
  *   手机上人手画的元素（例如 VS Code）还在桌面坐标，不跟着重排。
  */
@@ -46,6 +48,7 @@ import type {
 
 import { MCP_PREFIX, toSkeletons } from "../../board-core/skeleton";
 
+import { isLoggedIn, markLoggedOut, onAccountChange } from "../account/account";
 import { isVSCodeElement } from "../vscode/vscode";
 
 import {
@@ -184,9 +187,13 @@ export class BoardSync {
       ? window.matchMedia?.(PHONE_QUERY)
       : undefined;
 
+  /** 这一版内容是哪个登录状态拉到的：登录、退出、换账号时重来 */
+  private unsubscribeAccount: (() => void) | null = null;
+
   constructor(private api: ExcalidrawImperativeAPI, readonly boardId: string) {}
 
   start() {
+    this.unsubscribeAccount = onAccountChange(this.onAccountChange);
     document.addEventListener("visibilitychange", this.onVisibility);
     document.fonts?.addEventListener?.("loadingdone", this.onFontsLoaded);
     this.media?.addEventListener?.("change", this.onScreenChange);
@@ -195,6 +202,7 @@ export class BoardSync {
 
   stop() {
     this.stopped = true;
+    this.unsubscribeAccount?.();
     window.clearTimeout(this.timer);
     document.removeEventListener("visibilitychange", this.onVisibility);
     document.fonts?.removeEventListener?.("loadingdone", this.onFontsLoaded);
@@ -326,13 +334,45 @@ export class BoardSync {
 
   private schedule(ms: number) {
     window.clearTimeout(this.timer);
-    if (this.stopped || document.hidden) {
+    // 没登录就不轮询（登录后 onAccountChange 会重新开始）
+    if (this.stopped || document.hidden || !isLoggedIn()) {
       return;
     }
     this.timer = window.setTimeout(async () => {
       await this.poll();
       this.schedule(this.interval());
     }, ms);
+  }
+
+  /** 登录、退出、换账号：从头来（换账号 = 换了一批白板），退出就拿掉画布上 agent 的条目 */
+  private onAccountChange = () => {
+    this.version = -1;
+    this.board = null;
+    this.prevItems = null;
+    this.shownVersion = -1;
+    this.phone = null;
+    if (!isLoggedIn()) {
+      this.clearAgentItems();
+      return;
+    }
+    this.fitted = false;
+    this.lastActivity = Date.now();
+    this.schedule(0);
+  };
+
+  /** 画布上 agent 的条目都拿掉（没登录时不显示白板内容） */
+  private clearAgentItems() {
+    if (this.api.isDestroyed) {
+      return;
+    }
+    const scene = this.api.getSceneElementsIncludingDeleted();
+    if (scene.some((el) => el.id.startsWith(MCP_PREFIX) && !el.isDeleted)) {
+      this.api.updateScene({
+        elements: scene.filter((el) => !el.id.startsWith(MCP_PREFIX)),
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+    }
+    this.shown = [];
   }
 
   private onVisibility = () => {
@@ -403,6 +443,12 @@ export class BoardSync {
       );
       if (res.status === 204) {
         this.failures = 0;
+        return;
+      }
+      if (res.status === 401) {
+        // 登录过期或在别处退出了
+        this.failures = 0;
+        markLoggedOut();
         return;
       }
       if (!res.ok) {

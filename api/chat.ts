@@ -1,12 +1,11 @@
 /**
  * POST /api/chat — 白板右下角的对话框。
  *
- * 请求体：{ password, boardId, messages: [{ role: "user" | "assistant", content }] }
+ * 请求体：{ boardId, messages: [{ role: "user" | "assistant", content }] }
  * 响应：text/event-stream，每条 data 是一个 AgentEvent（step / board / text / error / done）。
  *
- * 口令：CHAT_PASSWORD，没配就用第 1 课的访问口令 VSCODE_ACCESS_KEY（能开 VS Code 的人本来就能跑代码，
- * 信任边界相同）。两个都没配就不开放（503）。「同源检查不是锁」：不靠 Origin 判断，默认关门。
- * 口令不对 401，且不调用模型、不碰白板。
+ * 登录（第 7 条）：要账号登录的 cookie（_lib/accounts.ts），以前的访问口令不再管用。
+ * 没登录 401，且不调用模型、不碰白板。只读写这个账号自己的白板（_lib/board-scope.ts）。
  *
  * 模型默认走 Vercel AI Gateway：部署后用 OIDC（不用存密钥），本地用 AI_GATEWAY_API_KEY。
  * 配了 MODEL_BASE_URL + MODEL_API_KEY 就改用那个 OpenAI 兼容的服务（见 modelConfig），模型名 CHAT_MODEL。
@@ -22,7 +21,8 @@ import {
   modelConfig,
   runDialog,
 } from "./_lib/agent.js";
-import { sameSecret } from "./_lib/sandbox.js";
+import { accountFromRequest } from "./_lib/accounts.js";
+import { redisKv } from "./_lib/store.js";
 
 import type { AgentEvent } from "./_lib/agent.js";
 
@@ -31,7 +31,6 @@ const BUDGET_MS = 100_000;
 const NO_STORE = { "Cache-Control": "no-store" };
 
 const bodySchema = z.object({
-  password: z.string().max(200),
   boardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   messages: z
     .array(
@@ -49,18 +48,15 @@ const fail = (status: number, error: string, message: string) =>
 
 export async function POST(request: Request) {
   const deadline = Date.now() + BUDGET_MS;
-  const expected = process.env.CHAT_PASSWORD || process.env.VSCODE_ACCESS_KEY;
-  if (!expected) {
-    return fail(503, "chat_closed", "对话框没有开放（服务器没有配置口令）");
+  const account = await accountFromRequest(redisKv, request).catch(() => null);
+  if (!account) {
+    return fail(401, "login_required", "请先登录");
   }
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return fail(400, "bad_request", "请求格式不对");
   }
-  const { password, boardId, messages } = parsed.data;
-  if (!password || !sameSecret(password, expected)) {
-    return fail(401, "bad_password", "口令不对");
-  }
+  const { boardId, messages } = parsed.data;
   const model = modelConfig(process.env, getVercelOidcToken);
   if (!model) {
     return fail(
@@ -79,6 +75,7 @@ export async function POST(request: Request) {
       try {
         await runDialog({
           boardId,
+          account,
           messages,
           emit,
           url: model.url,

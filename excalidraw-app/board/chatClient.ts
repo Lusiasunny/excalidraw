@@ -1,8 +1,8 @@
 /**
  * 调 POST /api/chat，边收边把事件交给 onEvent（SSE：每条 "data: {...}\n\n"）。
- * 口令和 VS Code 用同一个（浏览器记住的访问口令）；后端回 401 就清掉，让用户重新输入。
+ * 要登录（第 7 条，cookie 自动带上）；后端回 401 就当已经退出，让用户重新登录。
  */
-import { clearAccessKey, getAccessKey } from "../vscode/vscode";
+import { isLoggedIn, markLoggedOut } from "../account/account";
 
 import type { ChatEvent } from "../../board-core/types";
 
@@ -25,9 +25,8 @@ export const sendChat = async (opts: {
   onEvent: (e: ChatEvent) => void;
   signal?: AbortSignal;
 }) => {
-  const password = getAccessKey();
-  if (!password) {
-    throw new ChatError(401, "先输入访问口令");
+  if (!isLoggedIn()) {
+    throw new ChatError(401, "请先登录");
   }
   let res: Response;
   try {
@@ -35,7 +34,6 @@ export const sendChat = async (opts: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        password,
         boardId: opts.boardId,
         messages: opts.messages,
       }),
@@ -50,7 +48,7 @@ export const sendChat = async (opts: {
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      clearAccessKey();
+      markLoggedOut();
     }
     throw new ChatError(
       res.status,

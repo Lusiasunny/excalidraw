@@ -15,6 +15,17 @@ import { memoryStore } from "./store.js";
 
 import type { AgentEvent } from "./agent.js";
 
+// 第 7 条：/api/chat 要登录。带 cookie board_session=ok 就算登录了（不连 Redis）
+vi.mock("./accounts.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./accounts.js")>();
+  return {
+    ...mod,
+    accountFromRequest: vi.fn(async (_kv: unknown, req: Request) =>
+      req.headers.get("cookie") === "board_session=ok" ? "tester" : null,
+    ),
+  };
+});
+
 const reply = (message: unknown) =>
   new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 });
 
@@ -166,45 +177,41 @@ describe("runDialog", () => {
 });
 
 describe("/api/chat gatekeeping", () => {
-  const body = (password: string) =>
+  const body = (loggedIn: boolean, raw?: string) =>
     new Request("https://example.test/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(loggedIn ? { cookie: "board_session=ok" } : {}),
+      },
+      body:
+        raw ??
+        JSON.stringify({
+          boardId: "main",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+    });
+
+  it("401 when not logged in (the old access password no longer works), 400 on a bad body", async () => {
+    const { POST } = await import("../chat.js");
+    expect((await POST(body(false))).status).toBe(401);
+    const old = new Request("https://example.test/api/chat", {
+      method: "POST",
       body: JSON.stringify({
-        password,
+        password: "old-access-key",
         boardId: "main",
         messages: [{ role: "user", content: "hi" }],
       }),
     });
-
-  afterEach(() => {
-    delete process.env.CHAT_PASSWORD;
-    delete process.env.VSCODE_ACCESS_KEY;
-  });
-
-  it("is closed when no password is configured", async () => {
-    const { POST } = await import("../chat.js");
-    expect((await POST(body("anything"))).status).toBe(503);
-  });
-
-  it("401 on a wrong password, 400 on a bad body", async () => {
-    process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
-    const { POST } = await import("../chat.js");
-    expect((await POST(body("wrong"))).status).toBe(401);
-    expect((await POST(body(""))).status).toBe(401);
-    const bad = new Request("https://example.test/api/chat", {
-      method: "POST",
-      body: "{",
-    });
-    expect((await POST(bad)).status).toBe(400);
+    expect((await POST(old)).status).toBe(401);
+    expect((await POST(body(true, "{"))).status).toBe(400);
   });
 
   it("refuses to run when MODEL_EXTRA_BODY is not a JSON object", async () => {
-    process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
     process.env.MODEL_EXTRA_BODY = "{thinking: off}";
     try {
       const { POST } = await import("../chat.js");
-      const res = await POST(body("the-right-access-key"));
+      const res = await POST(body(true));
       expect(res.status).toBe(503);
       expect((await res.json()).error).toBe("model_not_configured");
     } finally {
@@ -213,11 +220,10 @@ describe("/api/chat gatekeeping", () => {
   });
 
   it("refuses to run when a model URL is set without its key", async () => {
-    process.env.VSCODE_ACCESS_KEY = "the-right-access-key";
     process.env.MODEL_BASE_URL = "https://models.example/v1";
     try {
       const { POST } = await import("../chat.js");
-      const res = await POST(body("the-right-access-key"));
+      const res = await POST(body(true));
       expect(res.status).toBe(503);
       expect((await res.json()).error).toBe("model_not_configured");
     } finally {

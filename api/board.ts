@@ -7,8 +7,11 @@
  * GET /api/board?id=main&image=<条目 id>&v=<sha> — 程序画的图（第 9 条，见 _lib/run-board.ts）。
  *   v 对得上才给（内容不变，浏览器永久缓存）；对不上回 404，浏览器下次拉到新白板再要。
  *
- * 只读、不带密钥：白板内容本来就显示在公开页面上；写入只能走 /api/mcp（要密钥）或对话框（要口令）。
+ * 第 8 条：要登录（cookie，见 _lib/accounts.ts），只给这个账号自己的白板（_lib/board-scope.ts）。
+ * 没登录 401 { error: "login_required" }，页面据此请人登录、不显示白板内容。
  */
+import { accountFromRequest } from "./_lib/accounts.js";
+import { scopedStore, storageBoardId } from "./_lib/board-scope.js";
 import { fontsForBoard, redisFontStore } from "./_lib/fonts.js";
 import { readBoardImage } from "./_lib/run-board.js";
 import { redisKv, redisStore } from "./_lib/store.js";
@@ -51,15 +54,27 @@ export async function GET(request: Request) {
   }
   const since = Number(url.searchParams.get("since") ?? "-1");
   try {
+    const account = await accountFromRequest(redisKv, request);
+    if (!account) {
+      return Response.json(
+        { error: "login_required", message: "登录后才能看白板" },
+        { status: 401, headers: NO_STORE },
+      );
+    }
     const image = url.searchParams.get("image");
     if (image !== null) {
-      return await serveImage(id, image, url.searchParams.get("v") ?? "");
+      return await serveImage(
+        storageBoardId(account, id),
+        image,
+        url.searchParams.get("v") ?? "",
+      );
     }
-    const version = await redisStore.readVersion(id);
+    const store = scopedStore(redisStore, account);
+    const version = await store.readVersion(id);
     if (version === since) {
       return new Response(null, { status: 204, headers: NO_STORE });
     }
-    const board = await redisStore.readBoard(id);
+    const board = await store.readBoard(id);
     // 字体信息查不到不影响看白板：字用默认字体先显示
     const fonts = await fontsForBoard(board, redisFontStore).catch(() => ({}));
     return Response.json({ ...board, fonts }, { headers: NO_STORE });

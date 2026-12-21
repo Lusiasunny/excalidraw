@@ -5,20 +5,20 @@
  *
  * Excalidraw 的嵌入元素没激活时整块不接收鼠标事件（点中间才激活）。
  * 这里让标题栏始终「透传」给画布（按住标题栏就能拖动元素），
- * 而标题栏上的按钮、口令输入框、重试按钮始终可以直接点。
+ * 而标题栏上的按钮、登录按钮、重试按钮始终可以直接点。
  *
  * 3 分钟没用就断开（去掉 iframe）并请求关机，点「重试」重新连上：规则见 machineIdle.ts。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  fetchPreview,
-  getAccessKey,
-  onAccessKeyChange,
-  setAccessKey,
-  VSCODE_UI_SCALE,
-  VSCodeApiError,
-} from "./vscode";
+  accountKnown,
+  isLoggedIn,
+  onAccountChange,
+  openLogin,
+} from "../account/account";
+
+import { fetchPreview, VSCODE_UI_SCALE, VSCodeApiError } from "./vscode";
 import {
   noteMachineResumed,
   noteMachineUse,
@@ -174,53 +174,32 @@ const idleNote = (stop?: StopResult) => {
   return "没能关机（平台在没人用 30 分钟后会自动关）。点「重试」重新连上";
 };
 
-const AccessKeyForm = ({ wrongKey }: { wrongKey: boolean }) => {
-  const [value, setValue] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-  return (
-    <div style={styles.message}>
-      <form
-        style={styles.form}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const key = value.trim();
-          if (key) {
-            setAccessKey(key);
-          }
-        }}
-      >
-        <div style={wrongKey ? { color: "#f48771" } : undefined}>
-          {wrongKey ? "口令不对，请重新输入" : "输入访问口令，打开云端 VS Code"}
-        </div>
+/** 没登录（第 7 条）：请人登录。登录框是页面上共用的那一个（account/LoginDialog.tsx） */
+const LoginPrompt = ({ expired }: { expired: boolean }) => (
+  <div style={styles.message}>
+    <div style={styles.form}>
+      <div>
+        {!accountKnown()
+          ? "正在确认登录…"
+          : expired
+          ? "登录已过期，请重新登录"
+          : "登录后打开云端 VS Code"}
+      </div>
+      {accountKnown() && (
         <div style={styles.formRow}>
-          <input
-            ref={inputRef}
-            type="password"
-            autoComplete="off"
-            placeholder="访问口令"
-            aria-label="访问口令"
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            style={styles.input}
-          />
-          <button type="submit" style={styles.button}>
-            打开
+          <button type="button" style={styles.button} onClick={openLogin}>
+            登录
           </button>
         </div>
-        <div style={styles.muted}>
-          口令由白板主人提供，输入一次浏览器就会记住
-        </div>
-      </form>
+      )}
+      <div style={styles.muted}>账号由白板主人发给你，登录一次浏览器会记住</div>
     </div>
-  );
-};
+  </div>
+);
 
 export const VSCodeEmbed = ({ active }: { active: boolean }) => {
   const [view, setView] = useState<ViewState>(() =>
-    getAccessKey()
+    isLoggedIn()
       ? { status: "loading", startedAt: Date.now() }
       : { status: "needKey", wrongKey: false },
   );
@@ -330,12 +309,12 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
     const connectWhenVisible = () => {
       if (!document.hidden) {
         document.removeEventListener("visibilitychange", connectWhenVisible);
-        if (getAccessKey() && viewRef.current.status === "loading") {
+        if (isLoggedIn() && viewRef.current.status === "loading") {
           connect(false);
         }
       }
     };
-    if (getAccessKey()) {
+    if (isLoggedIn()) {
       if (document.hidden) {
         document.addEventListener("visibilitychange", connectWhenVisible);
       } else {
@@ -352,12 +331,23 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
         connect(false);
       }
     });
-    // 在任一 VS Code 元素里输入口令（或打开带口令的链接）后，正在等口令的元素都自动连接
-    const unsubscribe = onAccessKeyChange(() => {
-      if (viewRef.current.status === "needKey") {
-        connect(false);
+    // 登录后，正在等登录的元素都自动连接；没登录就重画提示（「正在确认」→「请登录」）
+    const onAccount = () => {
+      const v = viewRef.current;
+      if (v.status !== "needKey") {
+        return;
       }
-    });
+      if (isLoggedIn()) {
+        connect(false);
+      } else {
+        show({ status: "needKey", wrongKey: v.wrongKey });
+      }
+    };
+    const unsubscribe = onAccountChange(onAccount);
+    // 第一次渲染到这里之间，服务器可能已经答了「登没登录」：补看一次（已经在连的不会重复连）
+    if (!isLoggedIn()) {
+      onAccount();
+    }
     return () => {
       mountedRef.current = false;
       unsubscribe();
@@ -419,9 +409,7 @@ export const VSCodeEmbed = ({ active }: { active: boolean }) => {
           {view.status === "loading" && (
             <LoadingMessage startedAt={view.startedAt} />
           )}
-          {view.status === "needKey" && (
-            <AccessKeyForm wrongKey={view.wrongKey} />
-          )}
+          {view.status === "needKey" && <LoginPrompt expired={view.wrongKey} />}
           {view.status === "idle" && (
             <div style={styles.message}>
               <div>3 分钟没有使用，已断开连接</div>

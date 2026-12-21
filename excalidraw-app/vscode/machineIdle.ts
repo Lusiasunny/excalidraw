@@ -14,7 +14,9 @@
  * 用户点「重试」重新连上（停着就开机）；一个元素连上后，其余断开的元素跟着连。
  * VS Code 里有操作时每 PING_EVERY_MS 最多告诉后端一次，别的页面要关机时后端就知道这里还在用。
  */
-import { forgetPreview, getAccessKey } from "./vscode";
+import { isLoggedIn } from "../account/account";
+
+import { forgetPreview } from "./vscode";
 
 /** 和后端 api/vscode.ts 的 MACHINE_IDLE_MS 一致 */
 export const MACHINE_IDLE_MS = 3 * 60_000;
@@ -23,7 +25,7 @@ export const PING_EVERY_MS = 30_000;
 const FOCUS_CHECK_MS = 15_000;
 
 export type StopResult = {
-  /** null：关机请求没成功（没口令、断网、后端出错） */
+  /** null：关机请求没成功（没登录、断网、后端出错） */
   stopped: boolean | null;
   reason?: string;
 };
@@ -60,15 +62,14 @@ export const onIdleEvent = (listener: (e: IdleEvent) => void) => {
 };
 
 const post = async (body: Record<string, unknown>) => {
-  const accessKey = getAccessKey();
-  if (!accessKey) {
+  if (!isLoggedIn()) {
     return null;
   }
   try {
     const res = await fetch("/api/vscode", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accessKey, ...body }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
     return res.ok ? await res.json() : null;

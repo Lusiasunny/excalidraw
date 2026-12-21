@@ -41,6 +41,7 @@ import {
   publishFont,
   redisFontStore,
 } from "./fonts.js";
+import { ownerAccount, scopedStore, storageBoardId } from "./board-scope.js";
 import { withHooks } from "./hooks.js";
 import {
   MAX_IMAGE_BYTES,
@@ -187,6 +188,13 @@ export interface BoardServerOptions {
   jev?: JevAsk | null;
   /** 第 9 条：程序画的图、没跑完的运行挂在哪块板（默认 Upstash） */
   kv?: Kv;
+  /**
+   * 第 8 条：进程内连接（对话框）直接给账号（登录的人）；HTTP 连接从令牌认出（authInfo.extra.account）。
+   * 白板按账号分开存（board-scope.ts）
+   */
+  account?: string | null;
+  /** 白板主人的账号；不给就用环境变量 BOARD_OWNER（测试里直接给） */
+  owner?: string | null;
   /** 测试用：换掉在云端机器上跑命令、取文件的函数 */
   code?: {
     run?: typeof codeRun;
@@ -196,7 +204,10 @@ export interface BoardServerOptions {
 }
 
 type Ctx = {
-  http?: { authInfo?: { clientId?: string }; req?: Request };
+  http?: {
+    authInfo?: { clientId?: string; extra?: Record<string, unknown> };
+    req?: Request;
+  };
 };
 
 /**
@@ -231,12 +242,23 @@ export const registerBoardTools = (
   const runOnMachine = opts.code?.run ?? codeRun;
   const runStatus = opts.code?.status ?? codeRunStatus;
   const fetchFiles = opts.code?.fetchFiles ?? fetchProjectFiles;
+  const owner = opts.owner !== undefined ? opts.owner : ownerAccount();
+  const accountOf = (ctx: Ctx): string | null => {
+    if (opts.account !== undefined) {
+      return opts.account;
+    }
+    const a = ctx?.http?.authInfo?.extra?.account;
+    return typeof a === "string" ? a : null;
+  };
+  /** 这次调用的人能看到的白板（按账号换存储名） */
+  const storeOf = (ctx: Ctx) => scopedStore(store, accountOf(ctx), owner);
 
   /**
    * 第 9 条：把运行结果放上白板（run-board.ts）。图片按大小挑：单张太大、超过张数或合计上限的跳过。
    * 放不上不影响 code_run 本身的结果，只在返回里说明原因
    */
   const runToBoard = async (
+    ctx: Ctx,
     boardId: string,
     command: string,
     result: RunResult,
@@ -264,10 +286,13 @@ export const registerBoardTools = (
       }
       const images =
         result.finished && pick.length ? await fetchFiles(pick) : [];
+      const account = accountOf(ctx);
       const posted = await postRunToBoard({
-        store,
+        store: storeOf(ctx),
         kv,
         boardId,
+        imageScope: storageBoardId(account, boardId, owner),
+        account,
         run: { ...result, command },
         images,
       });
@@ -298,6 +323,7 @@ export const registerBoardTools = (
     store,
     clientOf: (ctx: Ctx) =>
       opts.client ?? ctx?.http?.authInfo?.clientId ?? "unknown",
+    accountOf,
   };
 
   const define = <S extends z.ZodObject>(
@@ -334,7 +360,8 @@ export const registerBoardTools = (
       schema: z.object({ boardId }),
       annotations: { readOnlyHint: true },
     },
-    async ({ boardId: id }) => boardForModel(await store.readBoard(id)),
+    async ({ boardId: id }, ctx) =>
+      boardForModel(await storeOf(ctx).readBoard(id)),
   );
 
   define(
@@ -350,7 +377,8 @@ export const registerBoardTools = (
         layout: layoutMode.optional(),
       }),
     },
-    async (args) => {
+    async (args, ctx) => {
+      const store = storeOf(ctx);
       // 先按这次写入试排一遍，找出没写 near 的便签，问 Jev 它们解释的是谁（见 attach-notes.ts）。
       // 试排出错（参数不对等）就不问，下面真正写入时会把错误原样报给模型
       let guess: NearGuess = { near: {}, asked: [] };
@@ -414,9 +442,9 @@ export const registerBoardTools = (
       description: "按指定方式把整块白板重新排一遍（document / grid / flow）",
       schema: z.object({ boardId, mode: layoutMode }),
     },
-    async (args) =>
+    async (args, ctx) =>
       summary(
-        await store.updateBoard(args.boardId, (current) =>
+        await storeOf(ctx).updateBoard(args.boardId, (current) =>
           applyLayout(current, args.mode),
         ),
       ),
@@ -429,13 +457,13 @@ export const registerBoardTools = (
       schema: z.object({ boardId, ids: z.array(itemId).min(1).max(300) }),
       annotations: { destructiveHint: true },
     },
-    async (args) => {
+    async (args, ctx) => {
       let detail = {
         removed: [] as string[],
         alsoRemoved: [] as string[],
         missing: [] as string[],
       };
-      const board = await store.updateBoard(args.boardId, (current) => {
+      const board = await storeOf(ctx).updateBoard(args.boardId, (current) => {
         const { board: next, ...rest } = applyDelete(current, args.ids);
         detail = rest;
         return next;
@@ -452,9 +480,9 @@ export const registerBoardTools = (
       schema: z.object({ boardId }),
       annotations: { destructiveHint: true },
     },
-    async ({ boardId: id }) => {
+    async ({ boardId: id }, ctx) => {
       // 清空就是重新开始：排版方式也回到默认的 document
-      const board = await store.updateBoard(id, () => emptyBoard(id));
+      const board = await storeOf(ctx).updateBoard(id, () => emptyBoard(id));
       return { version: board.version, total: 0 };
     },
   );
@@ -519,12 +547,17 @@ export const registerBoardTools = (
           ),
       }),
     },
-    async (args) => {
+    async (args, ctx) => {
       const result = await runOnMachine(args);
       return args.boardId
         ? {
             ...result,
-            board: await runToBoard(args.boardId, args.command.trim(), result),
+            board: await runToBoard(
+              ctx,
+              args.boardId,
+              args.command.trim(),
+              result,
+            ),
           }
         : result;
     },
@@ -550,18 +583,21 @@ export const registerBoardTools = (
           ),
       }),
     },
-    async (args) => {
+    async (args, ctx) => {
       const result = await runStatus(args);
       if (!result.finished) {
         return result;
       }
-      // code_run 没跑完时记过挂在哪块板；这次跑完了，更新那张卡片
-      const linked = await runBoardOf(kv, args.runId);
+      // code_run 没跑完时记过挂在哪块板；这次跑完了，更新那张卡片（只认同一个账号记的）
+      const found = await runBoardOf(kv, args.runId);
+      const linked =
+        found && (found.account ?? null) === accountOf(ctx) ? found : null;
       const boardId = args.boardId ?? linked?.boardId;
       if (!boardId) {
         return result;
       }
       const board = await runToBoard(
+        ctx,
         boardId,
         linked?.command ?? "(code_run)",
         result,
@@ -696,9 +732,10 @@ export const registerBoardTools = (
       }),
       annotations: { readOnlyHint: true },
     },
-    async (args) => {
+    async (args, ctx) => {
       const norm = (s?: string) => (s ? new Date(s).toISOString() : undefined);
-      const runs = await store.recentRuns({
+      // 主人看得到所有人的记录，别人只看得到自己的（board-scope.ts）
+      const runs = await storeOf(ctx).recentRuns({
         since: norm(args.since),
         until: norm(args.until),
         limit: args.limit,

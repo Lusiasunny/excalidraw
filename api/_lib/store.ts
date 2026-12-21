@@ -19,6 +19,8 @@ export interface RunRecord {
   at: string;
   tool: string;
   client: string;
+  /** 第 8 条：哪个账号调的（以前的记录没有） */
+  account?: string;
   outcome: "ok" | "error" | "blocked";
   ms: number;
   reason?: string;

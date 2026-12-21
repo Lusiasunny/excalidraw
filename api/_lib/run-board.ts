@@ -94,10 +94,15 @@ export const postRunToBoard = async (opts: {
   store: Store;
   kv: Kv;
   boardId: string;
+  /** 存图片用的白板名（按账号分开，见 board-scope.ts）；不给就用 boardId */
+  imageScope?: string;
+  /** 谁跑的：code_run_status 只给同一个账号更新卡片 */
+  account?: string | null;
   run: RunOutcome;
   images?: RunImageFile[];
 }): Promise<RunBoardResult> => {
   const { store, kv, boardId, run } = opts;
+  const scope = opts.imageScope ?? boardId;
   const items: ItemInput[] = [
     { id: RUN_CARD_ID, type: "code", dock: "vscode", text: runCardText(run) },
   ];
@@ -119,7 +124,7 @@ export const postRunToBoard = async (opts: {
     const id = imageItemId(file.path);
     const sha = createHash("sha256").update(file.bytes).digest("hex");
     await kv.set(
-      imageKey(boardId, id),
+      imageKey(scope, id),
       JSON.stringify({
         sha,
         mime: info.mime,
@@ -136,7 +141,11 @@ export const postRunToBoard = async (opts: {
   if (!run.finished) {
     await kv.set(
       runBoardKey(run.runId),
-      JSON.stringify({ boardId, command: run.command }),
+      JSON.stringify({
+        boardId,
+        command: run.command,
+        ...(opts.account ? { account: opts.account } : {}),
+      }),
       RUN_BOARD_TTL_SEC,
     );
   }
@@ -155,7 +164,7 @@ export const runBoardOf = async (kv: Kv, runId: string) => {
     const raw = await kv.get(runBoardKey(runId));
     const v = raw ? JSON.parse(raw) : null;
     return typeof v?.boardId === "string" && typeof v?.command === "string"
-      ? (v as { boardId: string; command: string })
+      ? (v as { boardId: string; command: string; account?: string })
       : null;
   } catch {
     return null;

@@ -1,0 +1,155 @@
+// 登录框和提示条。在 Excalidraw 容器外面，深浅色自己定（同 ChatPanel.scss）。
+.board-login {
+  --login-bg: #ffffff;
+  --login-fg: #1e1e1e;
+  --login-muted: #6b6b75;
+  --login-border: #e3e3e8;
+  --login-accent: #6965db;
+  --login-accent-fg: #ffffff;
+  --login-error: #c92a2a;
+
+  &.theme--dark {
+    --login-bg: #232329;
+    --login-fg: #e3e3e8;
+    --login-muted: #a0a0aa;
+    --login-border: #3d3d45;
+    --login-accent: #a8a5ff;
+    --login-accent-fg: #121212;
+    --login-error: #ff8787;
+  }
+
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei",
+    sans-serif;
+  font-size: 14px;
+  color: var(--login-fg);
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button {
+    font: inherit;
+    cursor: pointer;
+  }
+
+  &__bar {
+    position: fixed;
+    // 工具栏下面
+    top: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100vw - 32px);
+    padding: 8px 10px 8px 14px;
+    border: 1px solid var(--login-border);
+    border-radius: 10px;
+    background: var(--login-bg);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+
+    > button:not(.board-login__dismiss) {
+      flex: none;
+      padding: 5px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--login-accent);
+      color: var(--login-accent-fg);
+    }
+  }
+
+  &__dismiss {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--login-muted);
+    font-size: 18px !important;
+    line-height: 1;
+  }
+
+  &__backdrop {
+    position: fixed;
+    inset: 0;
+    // 在 Excalidraw 的弹窗（1000）之上
+    z-index: 1100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.3);
+  }
+
+  &__dialog {
+    width: min(340px, calc(100vw - 32px));
+    padding: 22px 24px;
+    border-radius: 12px;
+    background: var(--login-bg);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+
+    h2 {
+      margin: 0 0 4px;
+      font-size: 18px;
+    }
+
+    p {
+      margin: 0 0 12px;
+      color: var(--login-muted);
+    }
+
+    label {
+      display: block;
+      margin-top: 10px;
+      color: var(--login-muted);
+      font-size: 13px;
+    }
+
+    input {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px 10px;
+      border: 1px solid var(--login-border);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--login-fg);
+      font: inherit;
+      font-size: 15px;
+    }
+  }
+
+  &__error {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(201, 42, 42, 0.08);
+    color: var(--login-error);
+    font-size: 13px;
+  }
+
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+
+    button {
+      padding: 7px 16px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--login-accent);
+      color: var(--login-accent-fg);
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+    }
+
+    .board-login__cancel {
+      border: 1px solid var(--login-border);
+      background: transparent;
+      color: var(--login-fg);
+    }
+  }
+}

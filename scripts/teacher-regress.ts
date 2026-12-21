@@ -7,7 +7,8 @@
  * - 只用测试白板 l2-regress、l2-regress-chat，不碰 main。
  * - 对话框会真调一次模型（收费的 glm-4.5-air，约 0.009 元）。
  * - --machine：经 MCP 在云端机器上写、跑、删 e2e_regress.py（机器停着会开机；测完由调用方停机并确认）。
- * - 钥匙只从本机文件读（~/.config/openlabs/mcp_keys.env、vscode_access_key），不打印；
+ * - 钥匙只从本机文件读（~/.config/openlabs/mcp_keys.env、board_account.txt），不打印；
+ *   白板和对话框要登录（12-21 起）：用主人账号登录一次，cookie 只留在内存里；
  *   站点是预览部署（*.vercel.app）时，请求加 VERCEL_OIDC_TOKEN 请求头过登录保护（vercel env run 给的）。
  */
 /* eslint-disable no-console */
@@ -42,13 +43,20 @@ const mcpLine = fs
 const mcpKey = parseKeys(mcpLine?.slice("MCP_KEYS=".length)).find(
   (k) => k.client === "claude",
 )?.key;
-const password = fs
-  .readFileSync(path.join(dir, "vscode_access_key"), "utf8")
-  .trim();
-if (!mcpKey || !password) {
-  console.error("本机缺 claude 的 MCP 钥匙或访问口令");
+/** 主人账号（scripts/accounts.ts 写的文件：「账号：…」「密码：…」两行） */
+const accountFile = fs.readFileSync(
+  path.join(dir, "board_account.txt"),
+  "utf8",
+);
+const field = (label: string) =>
+  accountFile.match(new RegExp(`^${label}[：:]\\s*(\\S+)`, "m"))?.[1] ?? "";
+const login = { name: field("账号"), password: field("密码") };
+if (!mcpKey || !login.name || !login.password) {
+  console.error("本机缺 claude 的 MCP 钥匙或白板账号");
   process.exit(2);
 }
+/** 登录后的 cookie（board_session=…），只在内存里 */
+let session = "";
 
 const oidc = process.env.VERCEL_OIDC_TOKEN;
 const protectedSite = SITE.includes(".vercel.app");
@@ -56,6 +64,9 @@ const fetchSite = ((url: string, init: RequestInit = {}) => {
   const headers = new Headers(init.headers);
   if (oidc && protectedSite && new URL(url).origin === ORIGIN) {
     headers.set("x-vercel-trusted-oidc-idp-token", oidc);
+  }
+  if (session && new URL(url).origin === ORIGIN) {
+    headers.set("cookie", session);
   }
   return fetch(url, { ...init, headers });
 }) as typeof fetch;
@@ -75,6 +86,23 @@ const step = async (name: string, fn: () => Promise<void>) => {
 const stamp = new Date().toISOString().slice(0, 16);
 
 const main = async () => {
+  // ── 登录（第 7 条）：没登录读白板 401；主人登录后能读 ──
+  await step("登录", async () => {
+    const before = await fetchSite(`${SITE}/api/board?id=l2-regress`);
+    const res = await fetchSite(`${SITE}/api/auth?route=login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(login),
+    });
+    session = (res.headers.get("set-cookie") ?? "").split(";")[0];
+    const me = await fetchSite(`${SITE}/api/auth?route=me`);
+    check(
+      "登录：没登录读白板 401，主人账号能登录",
+      before.status === 401 && res.status === 200 && me.status === 200,
+      `${before.status} / ${res.status} / ${me.status}`,
+    );
+  });
+
   // ── 页面入口：/ 还是原来的白板，/teacher 是讲题 ──
   await step("入口", async () => {
     const home = await fetchSite(`${SITE}/`);
@@ -182,7 +210,6 @@ const main = async () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        password,
         boardId: "l2-regress-chat",
         messages: [
           { role: "user", content: "把 agent 的三个部件写到白板上并排好版" },
@@ -246,6 +273,20 @@ const main = async () => {
           }
         : { viewport: { width: 1440, height: 900 }, serviceWorkers: "block" },
     );
+    // 用上面登录拿到的 cookie（没登录白板内容不显示）
+    const [cookieName, cookieValue] = session.split("=");
+    if (cookieName && cookieValue) {
+      await ctx.addCookies([
+        {
+          name: cookieName,
+          value: cookieValue,
+          url: SITE,
+          httpOnly: true,
+          secure: SITE.startsWith("https:"),
+          sameSite: "Lax",
+        },
+      ]);
+    }
     if (oidc && protectedSite) {
       await ctx.route(
         (u) => u.origin === ORIGIN,

@@ -16,16 +16,26 @@ vi.mock("./sandbox.js", async (importOriginal) => {
     ensureCodeServer: vi.fn(),
   };
 });
+// 第 7 条：要登录。带 cookie board_session=ok 就算登录了
+vi.mock("./accounts.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./accounts.js")>();
+  return {
+    ...mod,
+    accountFromRequest: vi.fn(async (_kv: unknown, req: Request) =>
+      req.headers.get("cookie") === "board_session=ok" ? "tester" : null,
+    ),
+  };
+});
 vi.mock("./store.js", async (importOriginal) => {
   const mod = await importOriginal<typeof import("./store.js")>();
   return { ...mod, machineLastUse: vi.fn(), markMachineUse: vi.fn() };
 });
 
-const KEY = "right-key";
-const call = async (body: Record<string, unknown>) => {
+const call = async (body: Record<string, unknown>, loggedIn = true) => {
   const res = await POST(
     new Request("http://x/api/vscode", {
       method: "POST",
+      headers: loggedIn ? { cookie: "board_session=ok" } : {},
       body: JSON.stringify(body),
     }),
   );
@@ -33,7 +43,6 @@ const call = async (body: Record<string, unknown>) => {
 };
 
 beforeEach(() => {
-  vi.stubEnv("VSCODE_ACCESS_KEY", KEY);
   vi.mocked(openlabs).mockReset();
   vi.mocked(sandboxStatus).mockReset();
   vi.mocked(machineLastUse).mockReset();
@@ -45,9 +54,9 @@ afterEach(() => {
 });
 
 describe("POST /api/vscode：ping 和 stop", () => {
-  it("口令不对：401，不记时间、不碰 OpenLabs", async () => {
+  it("没登录：401，不记时间、不碰 OpenLabs（以前的访问口令也不再管用）", async () => {
     for (const action of ["ping", "stop"]) {
-      const r = await call({ accessKey: "wrong", action });
+      const r = await call({ accessKey: "old-key", action }, false);
       expect(r.status).toBe(401);
     }
     expect(markMachineUse).not.toHaveBeenCalled();
@@ -56,7 +65,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
   });
 
   it("ping：按「多久以前」记时间，不碰 OpenLabs", async () => {
-    const r = await call({ accessKey: KEY, action: "ping", idleMs: 20_000 });
+    const r = await call({ action: "ping", idleMs: 20_000 });
     expect(r).toEqual({ status: 200, json: { ok: true } });
     expect(markMachineUse).toHaveBeenCalledWith(20_000);
     expect(openlabs).not.toHaveBeenCalled();
@@ -64,7 +73,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
 
   it("stop：别处 3 分钟内用过机器就不关", async () => {
     vi.mocked(machineLastUse).mockResolvedValue(Date.now() - 60_000);
-    const r = await call({ accessKey: KEY, action: "stop" });
+    const r = await call({ action: "stop" });
     expect(r.json).toEqual({ stopped: false, reason: "in_use" });
     expect(openlabs).not.toHaveBeenCalled();
   });
@@ -75,7 +84,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
       state: "started",
       usage: undefined,
     });
-    const r = await call({ accessKey: KEY, action: "stop" });
+    const r = await call({ action: "stop" });
     expect(r.json).toEqual({ stopped: true });
     expect(openlabs).toHaveBeenCalledWith("POST", "/sandbox/stop");
   });
@@ -86,7 +95,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
       state: "stopped",
       usage: undefined,
     });
-    const r = await call({ accessKey: KEY, action: "stop" });
+    const r = await call({ action: "stop" });
     expect(r.json).toEqual({ stopped: false, reason: "not_running" });
     expect(openlabs).not.toHaveBeenCalled();
   });
@@ -96,7 +105,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
       url: "https://preview.example/",
       expiresAt: "2026-12-19T00:00:00.000Z",
     });
-    const r = await call({ accessKey: KEY });
+    const r = await call({});
     expect(r.status).toBe(200);
     expect(r.json.url).toBe("https://preview.example/");
     expect(markMachineUse).toHaveBeenCalled();
@@ -106,7 +115,7 @@ describe("POST /api/vscode：ping 和 stop", () => {
   });
 
   it("不认识的 action：400", async () => {
-    const r = await call({ accessKey: KEY, action: "reboot" });
+    const r = await call({ action: "reboot" });
     expect(r.status).toBe(400);
   });
 });

@@ -41,7 +41,7 @@ yarn fix             # Auto-fix formatting and linting issues
 
 - `OPENLABS_TOKEN` 只在 `api/` 的后端函数里用：不进前端代码、不进 Git、不加 `VITE_` / `NEXT_PUBLIC_` 前缀，也不打印进日志。
 - 预览链接带临时口令（在子域名里），1 小时过期：不存进白板数据，不写日志，不打印到终端。VS Code 元素只存 `customData.type = "vscode"`，`link` 固定为占位地址 `https://vscode.sandbox.invalid/`；每次打开时向后端要新链接。
-- 后端给页面的 401 只表示「访问口令不对」（页面会据此清掉记住的口令）。OpenLabs 自己返回的 401/403 要转成 502，不能原样透传。
+- 后端给页面的 401 只表示「没登录 / 登录过期」（`login_required`，页面据此当成已退出、请人登录；12-21 起访问口令换成账号登录，见第 2 课「账号」）。OpenLabs 自己返回的 401/403 要转成 502，不能原样透传。
 
 **踩过的坑**
 
@@ -70,8 +70,16 @@ yarn fix             # Auto-fix formatting and linting issues
 - 一家的钥匙绝不发给另一家：设了 `MODEL_BASE_URL` 却没有 `MODEL_API_KEY` 就不调模型（`modelConfig` 返回 null），不能退回去用 AI Gateway 的凭据。
 - 不要用 `ZAI_API_KEY`（用户说过可能失效，没同意用）。只用免费模型；要用收费模型先问用户。例外：12-10 用户同意对话框用智谱收费小模型，`CHAT_MODEL=glm-4.5-air,glm-4.7-flash,glm-4.5-flash`（收费的在前，429 或余额不足就换免费的；约 0.009 元 / 次）。`glm-4.7-flashx` 早高峰第一轮要 35–76 秒，不要用；`glm-4-flashx-250414` 不调工具，不能用。
 
+**账号（第 7、8 条，12-21 起）**
+
+- 不开放注册：账号只用 `scripts/accounts.ts` 建（`add` / `passwd` / `disable` / `list`，`--env-file` 给 Upstash 的 `KV_REST_API_URL/TOKEN`），随机密码只写进权限 600 的文件（主人的在 `~/.config/openlabs/board_account.txt`，测试账号 `tester` 在 `board_account_tester.txt`），不打印、不进聊天和 Git。
+- 网页登录发 HttpOnly cookie `board_session`（Redis `session:{sha256}`，30 天）；`/api/board`、`/api/chat`、`/api/vscode` 都要登录，401 = 没登录。以前的访问口令（`#key=`、浏览器记住的）打开页面时清掉，不再用。
+- 插件（Claude Code、Codex…）走 OAuth 2.1：401 带 `WWW-Authenticate` 指向 `/.well-known/oauth-protected-resource/api/mcp`，动态注册 + PKCE S256，登录页只认账号密码、不认 cookie、不许被嵌（`api/_lib/auth-routes.ts`，好看的地址在 `vercel.json` 里改写）。以前发的 `MCP_KEYS` 钥匙照常能用，算主人的。
+- 白板按账号分开（`api/_lib/board-scope.ts`）：主人（Vercel 的 `BOARD_OWNER`）用原来的键，以前的白板都归主人；别人的存成 `board:{账号}.{id}`，`runs_recent` 只看自己的。**没设 `BOARD_OWNER` 时所有账号都当主人**（本地测试方便），正式站必须设。云端 VS Code 和代码工具所有账号都能用（同一台机器）。
+
 **踩过的坑**
 
+- 本机 Node 直接跑 `.ts` 只去掉类型（strip-only），不认构造函数参数属性（`constructor(readonly x: T)`）、`enum`、`namespace`：`api/`、`board-core/` 里别用，否则 `scripts/*.ts` 和实验台跑不起来（Vercel 构建能过，测不出来）。
 - Vercel 的忽略构建在 `scripts/vercel-ignore.sh`（有单测）：要和「上一次成功部署」比（`VERCEL_GIT_PREVIOUS_SHA`），不能只比 `HEAD^`，否则一次空提交就让正式部署变成 Canceled（12-09 出过）；但重新部署同一个提交时两者相同、比出来必然没差别，要照常构建，否则改了环境变量永远用不上（12-10 出过）。
 - GitHub 定时任务不要排在整点：文档写明整点负载最高，定时会推迟、太忙时直接丢掉（12-09 排在 UTC 15:00 的日报一次都没跑，工作流本身是 active、手动触发成功）。新加定时任务后要等第一次定时运行真的出现再算完成，手动触发只能证明流程能跑。GitHub 的定时实际常晚好几个小时（12-11–12-21 晚 4.5–21 小时），不能靠它准时：日报按固定的北京自然日统计、文件名用统计的那天、缺了自动补（`scripts/nightly-report.mjs` 开头），排在北京 00:20；22:50 那次只为讲题学习报告保留。
 - 改了 Vercel 环境变量要重新部署才生效：`vercel redeploy <当前正式部署的地址>`（同一个提交会照常构建）。不要用空提交，空提交会被忽略构建跳过。`vercel ls` 接管道时表格在 stderr，要 `2>&1` 再 grep。
@@ -87,5 +95,5 @@ yarn fix             # Auto-fix formatting and linting issues
 - 白板上 agent 的条目和手放的东西（手画的、VS Code）怎么一起排、视口什么时候移，规则在 `excalidraw-app/board/boardFlow.ts` 和 `boardSync.ts` 文件头：手放的不自动挪，agent 的条目从 (0,0) 起一行一行往下、压到就往下挪；新 VS Code 接在所有内容下方；打开页面对准全部内容。服务器不知道浏览器里手画了什么，所以都在浏览器里做，不改服务器坐标（12-18 用户在正式站上：画了看不见、被 VS Code 和手画的线盖住）。
 - Playwright（无头 Chromium）画不出 Excalidraw 的直线和画笔（矩形、菱形可以；正式站旧代码也一样，不是 bug）。测试要「板上已有手画的线」时，打开页面前用 `addInitScript` 把元素写进 localStorage 的 `excalidraw`（用 sessionStorage 标记，刷新时不重复写）。另外页面刚打开时第一个快捷键收不到，先点一下画布空白处。
 - 每块白板（`?board=xxx`）各存一份本机画布（手画的、VS Code、视口）：键是 `excalidraw:board:<id>`、`excalidraw-state:board:<id>`，main（不带 `?board`）还用原来的 `excalidraw`（`excalidraw-app/board/boardId.ts`，12-18 起）。自动化测试读本机存档时要按白板取键。图片在 IndexedDB 里各板共用，清旧图片时要算上所有板用到的（`fileIdsInAllBoards`）。
-- 本机测白板：`yarn start:board`（端口 3001），`/api` 经开发服务器转到正式站（`VITE_APP_DEV_API_PROXY`，不设就不转，讲题的本机测试不受影响）。用的是正式站的数据和模型额度，测试用新的白板名；口令按网址记，`localhost` 要再输一次，或者打开 `/?board=xxx#key=口令`。
+- 本机测白板：`yarn start:board`（端口 3001），`/api` 经开发服务器转到正式站（`VITE_APP_DEV_API_PROXY`，不设就不转，讲题的本机测试不受影响）。用的是正式站的数据和模型额度，测试用新的白板名；登录 cookie 按网址记，`localhost` 要再登录一次（用测试账号）。
 - Codex 的 `exec` 模式会自动取消 MCP 调用，要加 `-c 'mcp_servers.board.default_tools_approval_mode="approve"'`；`kimi -p` 不能和 `--auto` 一起用。

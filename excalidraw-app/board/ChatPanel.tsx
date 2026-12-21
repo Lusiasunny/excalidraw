@@ -10,12 +10,14 @@
 import clsx from "clsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { noteMachineUse } from "../vscode/machineIdle";
 import {
-  getAccessKey,
-  onAccessKeyChange,
-  setAccessKey,
-} from "../vscode/vscode";
+  accountName,
+  isLoggedIn,
+  logout,
+  onAccountChange,
+  openLogin,
+} from "../account/account";
+import { noteMachineUse } from "../vscode/machineIdle";
 
 import { ChatError, sendChat } from "./chatClient";
 
@@ -82,8 +84,7 @@ export const ChatPanel = ({
   onBoardChanged: () => void;
 }) => {
   const [open, setOpen] = useState(false);
-  const [hasKey, setHasKey] = useState(() => !!getAccessKey());
-  const [keyInput, setKeyInput] = useState("");
+  const [account, setAccount] = useState(accountName);
   const [turns, setTurns] = useState<Turn[]>(() => loadTurns(boardId));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -92,17 +93,22 @@ export const ChatPanel = ({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => onAccessKeyChange(() => setHasKey(!!getAccessKey())), []);
+  useEffect(() => {
+    const unsubscribe = onAccountChange(() => setAccount(accountName()));
+    // 第一次渲染到这里之间，服务器可能已经答了「登没登录」：补看一次
+    setAccount(accountName());
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [turns, open]);
 
   useEffect(() => {
-    if (open && hasKey) {
+    if (open && account) {
       inputRef.current?.focus();
     }
-  }, [open, hasKey]);
+  }, [open, account]);
 
   useEffect(() => {
     if (!busy) {
@@ -186,14 +192,6 @@ export const ChatPanel = ({
     }
   }, [boardId, busy, input, onBoardChanged, turns]);
 
-  const saveKey = () => {
-    const value = keyInput.trim();
-    if (value) {
-      setAccessKey(value);
-      setKeyInput("");
-    }
-  };
-
   return (
     <div
       className={clsx("board-chat", { "theme--dark": theme === "dark" })}
@@ -215,6 +213,19 @@ export const ChatPanel = ({
         <section className="board-chat__panel" aria-label="白板对话框">
           <header className="board-chat__header">
             <span>白板助手</span>
+            {account && (
+              <span className="board-chat__account" title="现在登录的账号">
+                {account}
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  disabled={busy}
+                  title="退出登录"
+                >
+                  退出
+                </button>
+              </span>
+            )}
             {!!turns.length && !busy && (
               <button
                 type="button"
@@ -277,7 +288,7 @@ export const ChatPanel = ({
             )}
           </div>
 
-          {hasKey ? (
+          {account && isLoggedIn() ? (
             <form
               className="board-chat__form"
               onSubmit={(e) => {
@@ -314,24 +325,12 @@ export const ChatPanel = ({
               )}
             </form>
           ) : (
-            <form
-              className="board-chat__form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveKey();
-              }}
-            >
-              <input
-                type="password"
-                value={keyInput}
-                placeholder="访问口令（和 VS Code 的一样）"
-                autoComplete="current-password"
-                onChange={(e) => setKeyInput(e.target.value)}
-              />
-              <button type="submit" disabled={!keyInput.trim()}>
-                确定
+            <div className="board-chat__form board-chat__login">
+              <span>登录后才能用白板助手</span>
+              <button type="button" onClick={openLogin}>
+                登录
               </button>
-            </form>
+            </div>
           )}
         </section>
       )}

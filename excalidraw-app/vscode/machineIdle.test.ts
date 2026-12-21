@@ -2,6 +2,8 @@
  * 「3 分钟没用就断开、关机」的计时、上报和关机请求（规则见 machineIdle.ts 文件头）。
  * 后端换成假的 fetch：只看页面发了什么请求、收到结果后发了什么事件。
  */
+import { setAccountForTests } from "../account/account";
+
 import {
   MACHINE_IDLE_MS,
   PING_EVERY_MS,
@@ -11,7 +13,6 @@ import {
   registerVSCodeFrame,
   resetMachineIdleForTests,
 } from "./machineIdle";
-import { setAccessKey, clearAccessKey } from "./vscode";
 
 import type { IdleEvent } from "./machineIdle";
 
@@ -24,7 +25,7 @@ let events: IdleEvent[];
 beforeEach(() => {
   vi.useFakeTimers();
   resetMachineIdleForTests();
-  setAccessKey("test-key");
+  setAccountForTests("tester");
   sent = [];
   stopReply = { stopped: true };
   events = [];
@@ -44,7 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetMachineIdleForTests();
-  clearAccessKey();
+  setAccountForTests(null);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -99,8 +100,8 @@ describe("3 分钟没用就断开、关机", () => {
     });
   });
 
-  it("没有口令：照样断开，但不发请求，结果是 null", async () => {
-    clearAccessKey();
+  it("没登录：照样断开，但不发请求，结果是 null", async () => {
+    setAccountForTests(null);
     noteMachineUse("connect");
     await vi.advanceTimersByTimeAsync(MACHINE_IDLE_MS);
     expect(sent).toHaveLength(0);

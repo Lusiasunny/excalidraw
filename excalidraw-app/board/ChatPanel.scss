@@ -78,6 +78,35 @@
     font-weight: 600;
   }
 
+  // 第 7 条：现在登录的账号、退出
+  &__account {
+    margin-left: auto;
+    margin-right: 8px;
+    color: var(--chat-muted);
+    font-size: 12px;
+    font-weight: 400;
+
+    button {
+      margin-left: 6px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--chat-accent);
+      font: inherit;
+      cursor: pointer;
+    }
+  }
+
+  &__login {
+    align-items: center;
+    justify-content: space-between;
+    color: var(--chat-muted);
+
+    button {
+      padding: 6px 14px !important;
+    }
+  }
+
   // 「新对话」：挨着关闭按钮，标题留在左边
   &__new {
     margin-left: auto;

@@ -153,8 +153,9 @@ import { AppSidebar } from "./components/AppSidebar";
 import { VSCodeEmbed } from "./vscode/VSCodeEmbed";
 import { BoardSync, boardIdFromUrl, chatPanelInset } from "./board/boardSync";
 import { ChatPanel } from "./board/ChatPanel";
+import { forgetOldAccessKey, refreshAccount } from "./account/account";
+import { LoginDialog } from "./account/LoginDialog";
 import {
-  consumeAccessKeyFromUrl,
   insertVSCodeElement,
   isVSCodeElement,
   validateEmbeddable as validateVSCodeEmbeddable,
@@ -397,8 +398,9 @@ const renderVSCodeEmbeddable: Required<ExcalidrawProps>["renderEmbeddable"] = (
     />
   ) : null;
 
-// 带口令的链接 …/#key=口令：页面一加载就记住口令并从地址栏去掉
-consumeAccessKeyFromUrl();
+// 第 7 条：以前的访问口令不再使用（清掉记住的、地址栏里的）；问一次现在登录的是谁
+forgetOldAccessKey();
+void refreshAccount();
 
 /** 第 2 课：agent 通过 MCP 写的白板（地址里 ?board=xxx，默认 main） */
 const BOARD_ID = boardIdFromUrl();
@@ -1384,6 +1386,7 @@ const ExcalidrawWrapper = () => {
         theme={editorTheme}
         onBoardChanged={pullBoardNow}
       />
+      <LoginDialog theme={editorTheme} />
     </div>
   );
 };

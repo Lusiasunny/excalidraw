@@ -1,14 +1,15 @@
 /**
  * POST /api/vscode — 白板上的 VS Code 元素用。
  *
- * 请求体：{ "accessKey": "<访问口令>", "action"?: "open" | "ping" | "stop", "idleMs"?: number }
+ * 要登录（第 7 条：账号登录的 cookie，任何账号都能用 VS Code，大家共用一台机器）。
+ * 请求体：{ "action"?: "open" | "ping" | "stop", "idleMs"?: number }
  * - open（默认）：要一个新的预览链接。成功 200 { url, expiresAt }
  *   流程：校验口令 → 机器没开就开，等到 started → code-server 没装就装 →
  *   没在跑就启动（文件锁保证只有一个）→ 申请 8080 端口的预览链接。
  * - ping：页面上 VS Code 里有操作（idleMs = 那次操作发生在多久以前）。只记时间，不碰 OpenLabs。200 { ok }
  * - stop：页面上 VS Code 3 分钟没用了，请求关机。别处（别的页面的 VS Code、对话框或 MCP 跑代码）
  *   3 分钟内用过机器就不关。200 { stopped, reason? }，reason = in_use | not_running
- * 失败：{ error, message }，401 = 访问口令不对（此时不会调用 OpenLabs）
+ * 失败：{ error, message }，401 = 没登录（此时不会调用 OpenLabs）
  *
  * OpenLabs 客户端和安装脚本在 _lib/sandbox.ts（第 2 课的 code_* 工具也用它）。
  *
@@ -20,11 +21,11 @@ import {
   ensureCodeServer,
   ensureStarted,
   openlabs,
-  sameSecret,
   sandboxStatus,
   toClientError,
 } from "./_lib/sandbox.js";
-import { machineLastUse, markMachineUse } from "./_lib/store.js";
+import { accountFromRequest } from "./_lib/accounts.js";
+import { machineLastUse, markMachineUse, redisKv } from "./_lib/store.js";
 
 /** 留几秒给返回响应，函数上限见 vercel.json 的 maxDuration（60 秒） */
 const BUDGET_MS = 55_000;
@@ -60,16 +61,12 @@ const stop = async () => {
 };
 
 const handle = async (request: Request) => {
-  // 1. 访问口令：不对就直接拒绝，不碰 OpenLabs
-  const expected = process.env.VSCODE_ACCESS_KEY;
-  if (!expected) {
-    throw new HttpError(500, "no_access_key", "服务器没有配置访问口令");
+  // 1. 要登录：没登录直接拒绝，不碰 OpenLabs
+  const account = await accountFromRequest(redisKv, request);
+  if (!account) {
+    throw new HttpError(401, "login_required", "请先登录");
   }
   const body = await request.json().catch(() => ({}));
-  const given = typeof body?.accessKey === "string" ? body.accessKey : "";
-  if (!given || !sameSecret(given, expected)) {
-    throw new HttpError(401, "bad_access_key", "访问口令不对");
-  }
 
   const action = body?.action ?? "open";
   if (action === "ping") {

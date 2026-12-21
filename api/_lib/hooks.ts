@@ -188,7 +188,12 @@ export const textResult = (text: string, isError = false): ToolResult =>
 export const withHooks =
   <S extends ZodType, C>(
     tool: string,
-    deps: { store: Store; clientOf: (ctx: C) => string },
+    deps: {
+      store: Store;
+      clientOf: (ctx: C) => string;
+      /** 第 8 条：调用者的账号，记进调用记录 */
+      accountOf?: (ctx: C) => string | null;
+    },
     schema: S,
     handler: (args: zInfer<S>, ctx: C) => Promise<unknown>,
   ) =>
@@ -206,10 +211,12 @@ export const withHooks =
         error instanceof BlockedError ? error.message : describeError(error);
       text = outcome === "blocked" ? `被拦下：${reason}` : reason;
     }
+    const account = deps.accountOf?.(ctx);
     const record: RunRecord = {
       at: new Date(startedAt).toISOString(),
       tool,
       client: deps.clientOf(ctx),
+      ...(account ? { account } : {}),
       outcome,
       ms: Date.now() - startedAt,
       ...(reason ? { reason: reason.slice(0, 300) } : {}),

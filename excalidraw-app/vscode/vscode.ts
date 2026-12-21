@@ -1,5 +1,6 @@
 /**
- * 白板里的云端 VS Code：口令、调后端、插入元素。
+ * 白板里的云端 VS Code：调后端、插入元素。要登录（第 7 条，excalidraw-app/account/account.ts），
+ * 以前的访问口令不再使用。
  *
  * 白板数据里只存「这是一个 VS Code 元素」：
  *   - customData.type === "vscode"
@@ -12,6 +13,8 @@ import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 
+import { isLoggedIn, markLoggedOut } from "../account/account";
+
 /** .invalid 是保留域名，永远打不开；只用来让元素通过嵌入校验 */
 export const VSCODE_PLACEHOLDER_LINK = "https://vscode.sandbox.invalid/";
 
@@ -23,72 +26,11 @@ export const validateEmbeddable = (link: string) =>
   link === VSCODE_PLACEHOLDER_LINK ? true : undefined;
 
 // ---------------------------------------------------------------------------
-// 访问口令（后端接口要求）：浏览器记住，口令错误时清掉。
-// 两种输入方式：VS Code 元素里的密码框；或打开带口令的链接 …/#key=口令。
-
-const ACCESS_KEY_STORAGE_KEY = "excalidraw-vscode-access-key";
-const accessKeyListeners = new Set<() => void>();
-
-export const getAccessKey = () => {
-  try {
-    return localStorage.getItem(ACCESS_KEY_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-};
-
-/** 记住口令，并通知其他正在等口令的 VS Code 元素 */
-export const setAccessKey = (value: string) => {
-  try {
-    localStorage.setItem(ACCESS_KEY_STORAGE_KEY, value);
-  } catch {
-    // 存不了也能用这一次
-  }
-  accessKeyListeners.forEach((listener) => listener());
-};
-
-export const onAccessKeyChange = (listener: () => void) => {
-  accessKeyListeners.add(listener);
-  return () => {
-    accessKeyListeners.delete(listener);
-  };
-};
-
-export const clearAccessKey = () => {
-  try {
-    localStorage.removeItem(ACCESS_KEY_STORAGE_KEY);
-  } catch {
-    // ignore
-  }
-};
-
-/**
- * 带口令的链接：…/#key=口令。读到就记住，并立刻从地址栏去掉。
- * # 后面的部分不会发给服务器，也不会出现在 Vercel 日志里。
- */
-export const consumeAccessKeyFromUrl = () => {
-  const match = window.location.hash.match(/^#key=([^&#]+)$/);
-  if (!match) {
-    return;
-  }
-  try {
-    setAccessKey(decodeURIComponent(match[1]));
-  } catch {
-    // 链接里的口令格式不对：忽略，元素里会提示输入
-  }
-  window.history.replaceState(
-    window.history.state,
-    "",
-    window.location.pathname + window.location.search,
-  );
-};
-
-// ---------------------------------------------------------------------------
 // 调后端 POST /api/vscode
 
 export class VSCodeApiError extends Error {
   status: number;
-  /** 401 时区分：false = 还没输入口令，true = 输了但不对 */
+  /** 401 时区分：false = 还没登录，true = 登录过但过期了 */
   hadKey: boolean;
   constructor(status: number, message: string, hadKey = true) {
     super(message);
@@ -104,16 +46,15 @@ let cachedPreview: Preview | null = null;
 let inflight: Promise<Preview> | null = null;
 
 const requestPreview = async (): Promise<Preview> => {
-  const accessKey = getAccessKey();
-  if (!accessKey) {
-    throw new VSCodeApiError(401, "还没有输入访问口令", false);
+  if (!isLoggedIn()) {
+    throw new VSCodeApiError(401, "还没有登录", false);
   }
   let res: Response;
   try {
     res = await fetch("/api/vscode", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accessKey }),
+      body: JSON.stringify({}),
       signal: AbortSignal.timeout(65_000),
     });
   } catch {
@@ -123,7 +64,7 @@ const requestPreview = async (): Promise<Preview> => {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || typeof data.url !== "string") {
     if (res.status === 401) {
-      clearAccessKey();
+      markLoggedOut();
     }
     throw new VSCodeApiError(
       res.status,
