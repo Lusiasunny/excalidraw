@@ -350,7 +350,7 @@ export const registerBoardTools = (
       description:
         "在 VS Code 的终端（tmux 会话 main）里运行一条 shell 命令，工作目录默认 ~/project。" +
         `最多等 ${MAX_WAIT_SEC} 秒，返回退出码和最后 16 KB 输出；没跑完返回 runId，用 code_run_status 继续取。` +
-        "机器 CPU 很忙时会被拦下并说明原因",
+        "机器 CPU 很忙、或命令一跑就收不回来（删家目录或 ~/project、写坏磁盘、关机、关掉 VS Code 或终端）时会被拦下并说明原因",
       schema: z.object({
         command: z
           .string()

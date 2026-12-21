@@ -6,7 +6,7 @@
  *   超过一次 exec 的长度上限（约 2 万字符）就分块追加，最后一次才解码、mv。
  * - code_open：VS Code 每个窗口有一个 IPC 套接字，按新旧顺序找第一个连得上的，
  *   用官方的 `code-server --reuse-window` 打开；都连不上说明 VS Code 没开着，如实告诉模型。
- * - code_run：CPU 闸门 → 确认 tmux 会话 → 往 VS Code 终端（tmux 会话 main）里敲命令 →
+ * - code_run：危险命令闸门（只看文本，不开机）→ CPU 闸门 → 确认 tmux 会话 → 往 VS Code 终端（tmux 会话 main）里敲命令 →
  *   在机器上每 0.1 秒查结束标记，最多等 25 秒 → 返回最后 16 KB 输出和退出码。
  *   终端正在跑别的程序（比如 http.server）时开一个新的 tmux 窗口，不打进那个程序。
  *
@@ -15,7 +15,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
-import { BlockedError, CPU_GATE, ToolError } from "./hooks.js";
+import { BlockedError, CPU_GATE, ToolError, commandGate } from "./hooks.js";
 import {
   APPLY_DEFAULTS,
   CS_DIR,
@@ -333,6 +333,7 @@ export const codeRun = async (args: {
       "命令太长（上限 8000 字符）；长脚本先用 code_write 写成文件再运行",
     );
   }
+  commandGate(command);
   const cwd = args.cwd ? projectPath(args.cwd) : "";
   const waitSec = Math.max(
     1,
