@@ -2,7 +2,9 @@
 /**
  * 手机排版的截图脚本（五个会话共用同一个，保证截图条件一样）。
  *
- *   node scripts/phone-lab/shoot.mjs <目录> [--app http://localhost:3001/]
+ *   node scripts/phone-lab/shoot.mjs <目录> [--app http://localhost:3001/] [--desktop]
+ *
+ * --desktop：截桌面原图（desktop.ts 写出来的 json），只截整块板，宽度按板的宽度。
  *
  * 目录里每个 *.json（run.ts 写出来的 {board, scheme, items}；_ 开头的跳过）截两张图，放在同一目录：
  * - <名字>.png：375×812、两倍像素密度，手机上打开白板的第一屏（带 Excalidraw 的手机界面）；
@@ -26,6 +28,7 @@ const args = process.argv.slice(2);
 const dir = args.find((a) => !a.startsWith("--"));
 const appArg = args.indexOf("--app");
 const APP = appArg >= 0 ? args[appArg + 1] : "http://localhost:3001/";
+const DESKTOP = args.includes("--desktop");
 if (!dir || !existsSync(dir)) {
   console.error(
     "用法：node scripts/phone-lab/shoot.mjs <放 json 的目录> [--app URL]",
@@ -50,12 +53,18 @@ try {
     const data = JSON.parse(readFileSync(path.join(dir, f), "utf8"));
     const items = data.items ?? [];
     const base = path.join(dir, f.replace(/\.json$/, ""));
-    const context = await browser.newContext({
-      viewport: { width: 375, height: 812 },
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-    });
+    const right = Math.max(...items.map((i) => (i.x ?? 0) + (i.w ?? 0)), 0);
+    const width = DESKTOP ? Math.max(900, Math.ceil(right + 48)) : 375;
+    const context = await browser.newContext(
+      DESKTOP
+        ? { viewport: { width, height: 900 }, deviceScaleFactor: 1 }
+        : {
+            viewport: { width: 375, height: 812 },
+            deviceScaleFactor: 2,
+            isMobile: true,
+            hasTouch: true,
+          },
+    );
     await context.route("**/api/board?**", (route) => {
       const since = new URL(route.request().url()).searchParams.get("since");
       if (since === "1") {
@@ -114,9 +123,11 @@ try {
       await page.waitForTimeout(400);
     };
 
-    // 第一屏：和手机上打开白板时一样（带界面）
-    await show(TOP_UI);
-    await page.screenshot({ path: `${base}.png` });
+    // 第一屏：和手机上打开白板时一样（带界面）。桌面原图只要整块板
+    if (!DESKTOP) {
+      await show(TOP_UI);
+      await page.screenshot({ path: `${base}.png` });
+    }
 
     // 整块板：只读模式，去掉对话按钮，视口拉长到内容的高度
     const bottom = Math.max(812, ...items.map((i) => (i.y ?? 0) + (i.h ?? 0)));
@@ -125,7 +136,7 @@ try {
       window.h.setState({ viewModeEnabled: true, zenModeEnabled: true }),
     );
     await page.setViewportSize({
-      width: 375,
+      width,
       height: Math.ceil(bottom + TOP_UI + 24),
     });
     await show(TOP_UI);
