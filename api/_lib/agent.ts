@@ -91,6 +91,61 @@ ${summary}
 
 回复：用一两句简短的中文纯文本说你做了什么。不要用 Markdown（不要 **、#、反引号、列表符号）。`;
 
+/**
+ * 模型给的工具参数（JSON 文本）→ 对象。
+ * 小模型常在字符串里直接换行（图程序、代码），JSON 不允许：先把字符串里的换行、制表符转义了再试。
+ * 还是不合法就返回 error，告诉模型哪里不对（12-21 正式站：参数解析失败被当成空参数，模型只看到
+ * 「items 缺了」，连着重试 11 次都一样）。
+ */
+export const parseToolArgs = (
+  raw: string | undefined,
+): { args: Record<string, unknown> } | { error: string } => {
+  const text = (raw ?? "").trim() || "{}";
+  const asObject = (s: string) => {
+    const v = JSON.parse(s);
+    if (!v || typeof v !== "object" || Array.isArray(v)) {
+      throw new Error("not an object");
+    }
+    return v as Record<string, unknown>;
+  };
+  try {
+    return { args: asObject(text) };
+  } catch {
+    // 下面试着修
+  }
+  let fixed = "";
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString && !escaped && (ch === "\n" || ch === "\r" || ch === "\t")) {
+      fixed += ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : "\\t";
+      continue;
+    }
+    if (inString && ch === "\\" && !escaped) {
+      escaped = true;
+      fixed += ch;
+      continue;
+    }
+    if (ch === '"' && !escaped) {
+      inString = !inString;
+    }
+    escaped = false;
+    fixed += ch;
+  }
+  try {
+    return { args: asObject(fixed) };
+  } catch (e) {
+    return {
+      error: `工具参数不是合法的 JSON（${
+        e instanceof Error ? e.message.slice(0, 80) : "解析失败"
+      }），没有执行。参数开头是：${text.slice(
+        0,
+        120,
+      )}。字符串里的换行写成 \\n、双引号写成 \\"，整个参数是一个 JSON 对象，再调一次`,
+    };
+  }
+};
+
 /** 模型偶尔还是会写 Markdown：去掉加粗、标题、代码标记和列表符号 */
 export const plainText = (s: string) =>
   s
@@ -374,23 +429,23 @@ export const runDialog = async (opts: RunDialogOptions) => {
       });
       for (const call of calls) {
         const t0 = Date.now();
-        let args: Record<string, unknown> = {};
-        try {
-          args = JSON.parse(call.function.arguments || "{}");
-        } catch {
-          // 参数不是合法 JSON：交给服务器的参数检查报错（也会被记账）
-        }
+        const parsed = parseToolArgs(call.function.arguments);
+        const args = "args" in parsed ? parsed.args : {};
         // 对话框只改它旁边这块白板
         if ("boardId" in args || call.function.name.startsWith("board_")) {
           args.boardId = opts.boardId;
         }
-        const result = (await client.callTool({
-          name: call.function.name,
-          arguments: args,
-        })) as {
-          content: Array<{ text?: string }>;
-          isError?: boolean;
-        };
+        // 参数修不好：不调工具，把原因直接告诉模型
+        const result =
+          "error" in parsed
+            ? { content: [{ text: parsed.error }], isError: true }
+            : ((await client.callTool({
+                name: call.function.name,
+                arguments: args,
+              })) as {
+                content: Array<{ text?: string }>;
+                isError?: boolean;
+              });
         const text = result.content.map((c) => c.text ?? "").join("");
         const ok = !result.isError;
         opts.emit({

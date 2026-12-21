@@ -290,6 +290,14 @@ export const registerBoardTools = (
         } catch {
           // 试排失败：照原样写
         }
+        if (guess.asked.length) {
+          // 在 Vercel 日志里看补 near 的效果：问了几张、补了几张、多久、出错原因（不含钥匙）
+          console.info(
+            `[near] ${args.boardId} asked=${guess.asked.length} filled=${
+              Object.keys(guess.near).length
+            } ms=${guess.ms ?? 0}${guess.error ? ` error=${guess.error}` : ""}`,
+          );
+        }
       }
       let report: WriteReport = { added: [], updated: [] };
       const board = await store.updateBoard(args.boardId, (current) => {
