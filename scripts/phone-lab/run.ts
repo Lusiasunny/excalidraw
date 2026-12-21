@@ -2,7 +2,7 @@
  * 第 5 项的跑分脚本：每个方案 × 每块测试白板跑一遍，算指标，写出截图要用的 json。
  *
  *   node --import ./scripts/phone-lab/ts-hook.mjs [--env-file=$HOME/.config/openlabs/ai_gateway.env] \
- *     scripts/phone-lab/run.ts [--schemes base,R,J1,J2,L,E] [--boards B1,B2,B3,B4] [--out 目录] \
+ *     scripts/phone-lab/run.ts [--schemes base,R,J1,J2,L,E] [--set old|hard|all] [--boards B1,B2,B3,B4] [--out 目录] \
  *     [--cache 目录 | --no-cache] [--offline] [--chat-model 模型]
  *
  * - 密钥只从环境变量读（用 Node 的 --env-file 传进来，不打印）；没有就不给模型。
@@ -14,6 +14,8 @@
  * - 模型的回答按请求内容缓存在 --cache（默认 ~/phone-lab/cache），同样的请求第二次不再花钱。
  * - 每个组合跑两遍：第一遍的耗时算「首看」，第二遍（模型走缓存）算「缓存后」，两遍结果不同就记「不确定」。
  * - --offline 模拟断网：模型客户端一律报错，看方案能不能自己退回。
+ * - --set：old = 最初的 B1–B4（默认）；hard = 12-21 加难的板（board-core/phone/hardBoards.ts）；all = 两批都跑。
+ *   便签离「它真正解释的条目」多远按 NOTE_TRUTH 量（不看 near）：离开 NOTE_MISS_PX 以上算挂错。
  * - 输出：<out>/<板>-<方案>.json（给 shoot.mjs 截图）、<out>/_results.json（全部指标），
  *   终端打印一张按方案汇总的表。
  */
@@ -23,12 +25,17 @@ import os from "node:os";
 import path from "node:path";
 
 import { TEST_BOARDS } from "../../board-core/fixtures.js";
+import {
+  HARD_BOARDS,
+  NOTE_MISS_PX,
+  NOTE_TRUTH,
+} from "../../board-core/phone/hardBoards.js";
 import { layoutBoard } from "../../board-core/layout.js";
 import { chatClient, jevClient } from "../../board-core/phone/ai.js";
 import { phoneMetrics } from "../../board-core/phone/check.js";
 import { PHONE_WIDTH } from "../../board-core/phone/types.js";
 
-import type { PlacedItem } from "../../board-core/types.js";
+import type { ItemInput, PlacedItem } from "../../board-core/types.js";
 import type {
   AskStats,
   Scheme,
@@ -49,7 +56,17 @@ const list = (name: string, all: string[]) =>
   opt(name)?.split(",").filter(Boolean) ?? all;
 
 const schemes = list("schemes", ALL_SCHEMES);
-const boards = list("boards", Object.keys(TEST_BOARDS));
+const BOARD_SETS: Record<string, Record<string, ItemInput[]>> = {
+  old: TEST_BOARDS,
+  hard: HARD_BOARDS,
+  all: { ...TEST_BOARDS, ...HARD_BOARDS },
+};
+const POOL = { ...TEST_BOARDS, ...HARD_BOARDS };
+const boardSet = BOARD_SETS[opt("set") ?? "old"];
+if (!boardSet) {
+  throw new Error(`--set 只能是 old、hard、all`);
+}
+const boards = list("boards", Object.keys(boardSet));
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const out = path.resolve(
   opt("out") ?? path.join(os.homedir(), "phone-lab", "out", stamp),
@@ -89,7 +106,7 @@ const chatExtra = (() => {
 })();
 
 for (const b of boards) {
-  if (!TEST_BOARDS[b]) {
+  if (!POOL[b]) {
     throw new Error(`没有这块测试白板：${b}`);
   }
 }
@@ -178,6 +195,10 @@ interface Row {
   brokenWords: number;
   avgJump: number;
   noteGap: number | null;
+  /** 按改卷答案量：便签张数、挂错张数、平均距离（px） */
+  notesTotal: number;
+  noteMiss: number;
+  noteGapTruth: number | null;
   refs: number;
   drawn: number;
   /** 第一遍耗时（含模型请求，除非缓存里已经有） */
@@ -213,12 +234,48 @@ const runOnce = async (scheme: Scheme, desktop: PlacedItem[]) => {
   };
 };
 
+const rectGap = (a: PlacedItem, b: PlacedItem) => {
+  const dx = Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w));
+  const dy = Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h));
+  return Math.hypot(dx, dy);
+};
+
+/** 便签离它真正解释的条目多远（答案里写了几个就量最近的）；便签或目标不见了算挂错 */
+const noteTruth = (board: string, items: PlacedItem[]) => {
+  const truth = NOTE_TRUTH[board] ?? {};
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const gaps: number[] = [];
+  let miss = 0;
+  for (const [noteId, target] of Object.entries(truth)) {
+    const n = byId.get(noteId);
+    const ts = (Array.isArray(target) ? target : [target])
+      .map((t) => byId.get(t))
+      .filter((t): t is PlacedItem => !!t);
+    if (!n || !ts.length) {
+      miss++;
+      continue;
+    }
+    const gap = Math.min(...ts.map((t) => rectGap(n, t)));
+    gaps.push(gap);
+    if (gap > NOTE_MISS_PX) {
+      miss++;
+    }
+  }
+  return {
+    notesTotal: Object.keys(truth).length,
+    noteMiss: miss,
+    noteGapTruth: gaps.length
+      ? Math.round(gaps.reduce((s, v) => s + v, 0) / gaps.length)
+      : null,
+  };
+};
+
 mkdirSync(out, { recursive: true });
 const rows: Row[] = [];
 for (const name of schemes) {
   const scheme = await load(name);
   for (const board of boards) {
-    const desktop = layoutBoard(TEST_BOARDS[board], "document");
+    const desktop = layoutBoard(POOL[board], "document");
     const first = await runOnce(scheme, desktop);
     const second = await runOnce(scheme, desktop);
     const m = phoneMetrics(desktop, first.res.items);
@@ -239,6 +296,7 @@ for (const name of schemes) {
       brokenWords: m.brokenWords,
       avgJump: m.avgJump,
       noteGap: m.noteGap,
+      ...noteTruth(board, first.res.items),
       refs: m.refs,
       drawn: m.drawn,
       ms: first.ms,
@@ -276,8 +334,8 @@ writeFileSync(
 // ---------------------------------------------------------------- 汇总表
 const fmt = (v: number, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "-");
 const lines = [
-  "| 方案 | 硬伤 | 最小字号 | 总屏数 | 顺序违反 | 拐弯 | 交叉 | 拆词 | 编号引用 | 首看 ms（最大） | 缓存后 ms（最大） | 模型调用 | 费用 $ | 确定 | 退让 |",
-  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+  "| 方案 | 硬伤 | 最小字号 | 总屏数 | 顺序违反 | 拐弯 | 交叉 | 拆词 | 编号引用 | 便签挂错 | 便签平均距离 | 首看 ms（最大） | 缓存后 ms（最大） | 模型调用 | 费用 $ | 确定 | 退让 |",
+  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
 ];
 for (const name of schemes) {
   const rs = rows.filter((r) => r.scheme === name);
@@ -290,7 +348,15 @@ for (const name of schemes) {
       "bends",
     )} | ${total("crossings")} | ${total("brokenWords")} | ${total(
       "refs",
-    )} | ${Math.max(...rs.map((r) => r.ms))} | ${Math.max(
+    )} | ${total("noteMiss")}/${total("notesTotal")} | ${(() => {
+      const g = rs.filter((r) => r.noteGapTruth !== null);
+      return g.length
+        ? Math.round(
+            g.reduce((s, r) => s + r.noteGapTruth! * r.notesTotal, 0) /
+              g.reduce((s, r) => s + r.notesTotal, 0),
+          )
+        : "-";
+    })()} | ${Math.max(...rs.map((r) => r.ms))} | ${Math.max(
       ...rs.map((r) => r.msCached),
     )} | ${total("calls")} | ${fmt(total("cost"), 4)} | ${
       rs.every((r) => r.deterministic) ? "是" : "否"
