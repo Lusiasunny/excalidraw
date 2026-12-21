@@ -3,6 +3,7 @@
  * 存储那一步（比较版本再写）在 store.ts。
  */
 import { checkLayout } from "../../board-core/check.js";
+import { figureErrors } from "../../board-core/figureItem.js";
 import { layoutBoard } from "../../board-core/layout.js";
 
 import { ToolError } from "./hooks.js";
@@ -64,6 +65,12 @@ export const validateItems = (items: Stored[]) => {
             );
           }
         }
+      }
+    }
+    if (it.type === "figure") {
+      const errors = figureErrors(it.program);
+      if (errors.length) {
+        problems.push(`${it.id}（figure）的图程序要改：${errors.join("；")}`);
       }
     }
     if (it.near && !nodes.has(it.near)) {
@@ -213,7 +220,7 @@ export const boardSummary = (board: BoardState) =>
                 i.label ? ` "${short(i.label, 40)}"` : ""
               }`
             : `${i.id} ${i.type}${i.near ? ` near=${i.near}` : ""} "${short(
-                i.text ?? i.items?.join(" / "),
+                i.text ?? i.items?.join(" / ") ?? i.program,
                 80,
               ).replace(/\n/g, " ")}" @(${Math.round(i.x)},${Math.round(i.y)})`,
         )

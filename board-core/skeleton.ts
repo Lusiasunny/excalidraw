@@ -8,7 +8,9 @@
  *
  * 这里只产出普通对象，不依赖 Excalidraw 包，服务端测试也能用。
  */
+import { figureOf } from "./figureItem.js";
 import { PAD } from "./layout.js";
+import { textBlockHeight, textWidth } from "./measure.js";
 
 import type { PlacedItem } from "./types.js";
 
@@ -33,6 +35,81 @@ const COLORS = {
   note: { stroke: "#f08c00", bg: "#fff3bf" },
   code: { stroke: "#ced4da", bg: "#f8f9fa" },
   arrow: "#495057",
+  figure: { stroke: "#dee2e6", bg: "#ffffff" },
+};
+
+/**
+ * 图条目（第 6 条）→ 一张白底卡片 + 图里的折线和字，编成一组（拖的时候一起动）。
+ * 图程序在浏览器里再算一遍（和服务端同一份内核，结果一样），按排版给的宽度等比缩放。
+ */
+const figureSkeletons = (it: PlacedItem): Skeleton[] => {
+  const id = elementId(it.id);
+  const fig = figureOf(it.program ?? "");
+  const s = fig.w ? it.w / fig.w : 1;
+  const group = [`${id}__group`];
+  const customData = { mcp: true };
+  const out: Skeleton[] = [
+    {
+      type: "rectangle",
+      id,
+      x: it.x,
+      y: it.y,
+      width: it.w,
+      height: it.h,
+      strokeColor: COLORS.figure.stroke,
+      backgroundColor: COLORS.figure.bg,
+      fillStyle: "solid",
+      roughness: 0,
+      roundness: { type: 3 },
+      groupIds: group,
+      customData,
+    },
+  ];
+  fig.prims.forEach((p, i) => {
+    const pid = `${id}__f${i}`;
+    if (p.kind === "text") {
+      const size = Math.max(8, Math.round(p.size * s * 10) / 10);
+      const w = textWidth(p.text, size, "excalifont");
+      const h = textBlockHeight(1, size);
+      const cx = it.x + p.at[0] * s;
+      const cy = it.y + p.at[1] * s;
+      out.push({
+        type: "text",
+        id: pid,
+        x: (p.anchor ?? "c") === "c" ? cx - w / 2 : cx,
+        y: (p.anchor ?? "c") === "c" ? cy - h / 2 : cy,
+        text: p.text,
+        fontSize: size,
+        fontFamily: BUILTIN_FONT_IDS.excalifont,
+        strokeColor: p.color,
+        groupIds: group,
+        customData,
+      });
+      return;
+    }
+    if (p.pts.length < 2) {
+      return;
+    }
+    const pts = p.pts.map(([x, y]) => [it.x + x * s, it.y + y * s]);
+    const [x0, y0] = pts[0];
+    out.push({
+      type: p.arrow ? "arrow" : "line",
+      id: pid,
+      x: x0,
+      y: y0,
+      points: pts.map(([x, y]) => [x - x0, y - y0]),
+      strokeColor: p.pen.color,
+      strokeWidth: p.pen.width,
+      strokeStyle: p.pen.dash ? "dashed" : "solid",
+      roughness: p.pen.rough ?? 0,
+      opacity: p.pen.opacity ?? 100,
+      roundness: null,
+      ...(p.arrow ? { endArrowhead: "triangle", startArrowhead: null } : {}),
+      groupIds: group,
+      customData,
+    });
+  });
+  return out;
 };
 
 const fontIdOf = (item: PlacedItem, opts: SkeletonOptions) => {
@@ -108,7 +185,13 @@ export const toSkeletons = (
   );
   const bindable = new Set(
     items
-      .filter((i) => i.type === "box" || i.type === "note" || i.type === "code")
+      .filter(
+        (i) =>
+          i.type === "box" ||
+          i.type === "note" ||
+          i.type === "code" ||
+          i.type === "figure",
+      )
       .map((i) => i.id),
   );
   const customData = { mcp: true };
@@ -194,6 +277,9 @@ export const toSkeletons = (
           strokeColor: color ?? COLORS.ink,
           customData,
         });
+        break;
+      case "figure":
+        out.push(...figureSkeletons(it));
         break;
       case "arrow": {
         const pts = it.points ?? [];

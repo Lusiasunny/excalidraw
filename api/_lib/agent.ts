@@ -80,6 +80,9 @@ export const systemPrompt = (boardId: string, summary: string) =>
   [{"id":"web-title","type":"heading","text":"浏览器打开网页的三步"},{"id":"web-intro","type":"text","text":"输入网址后，浏览器先找到服务器，再取回网页，最后把它画到屏幕上。"},{"id":"web-dns","type":"box","text":"查地址\\nDNS 把域名换成 IP"},{"id":"web-http","type":"box","text":"取网页\\n向服务器发 HTTP 请求"},{"id":"web-render","type":"box","text":"画页面\\n解析 HTML 和 CSS"},{"id":"web-a1","type":"arrow","from":"web-dns","to":"web-http","label":"IP 地址"},{"id":"web-a2","type":"arrow","from":"web-http","to":"web-render","label":"HTML"}]
   照这个结构写，内容换成用户问的主题。
 - 流程、步骤、调用关系画成 box + arrow；补充说明用 note，并用 near 指向它解释的条目。
+- 函数图像、几何图、电路图用 figure，不要用方框和箭头去拼。例：「画 y = x² 在 -3 到 3 的图像」→
+  [{"id":"parab-title","type":"heading","text":"y = x² 的图像","level":2},{"id":"parab","type":"figure","program":"坐标系 x=-3..3 y=-1..9\n曲线 y=x^2 x=-3..3"}]
+  图程序的写法见 board_write 的 program 参数；工具说图程序有错时照着改了再写。
 - 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
 - 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
 

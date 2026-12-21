@@ -8,6 +8,7 @@
  *
  * 每次写入都把整块白板重新排一遍：结果只取决于条目和顺序，所以可重复、可测试。
  */
+import { figureSize } from "./figureItem.js";
 import {
   fontKeyOf,
   lineHeightPx,
@@ -140,6 +141,10 @@ export const sizeNode = (
         ),
         h: Math.ceil(lines.length * lh + 2 * PAD),
       };
+    }
+    case "figure": {
+      const { w, h } = figureSize(item.program, maxW);
+      return { item, lines: [], fontSize, w, h };
     }
     case "box":
     default: {

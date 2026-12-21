@@ -13,6 +13,7 @@ export const ITEM_TYPES = [
   "box",
   "code",
   "arrow",
+  "figure",
 ] as const;
 export type ItemType = typeof ITEM_TYPES[number];
 
@@ -51,6 +52,8 @@ export interface ItemInput {
   label?: string;
   /** note：它在解释哪个条目（便签会放在那个条目旁边） */
   near?: string;
+  /** figure：图程序（函数图、几何图、电路图，见 board-core/figureItem.ts） */
+  program?: string;
   style?: ItemStyle;
 }
 

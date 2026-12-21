@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 
+import { FIGURE_HELP } from "../../board-core/figureItem.js";
 import { ITEM_TYPES, LAYOUT_MODES } from "../../board-core/types.js";
 
 import {
@@ -59,6 +60,7 @@ export const SERVER_INFO = { name: "excalidraw-board", version: "1.0.0" };
 export const SERVER_INSTRUCTIONS = `这是一块 Excalidraw 白板和一台云端机器（带 VS Code）。
 - 白板：只写「有类型的条目」，位置由服务器排版，不要给坐标。每个工具都要给 boardId（例如 main）。
   同一个 id 再写一次就是修改。箭头 from/to 填条目 id；便签 note 用 near 指向它解释的条目（忘了写，服务器会按内容猜一个）。
+  函数图像、几何图、电路图用 figure 条目：program 写几行图程序，服务器算点、画轴、检查（写法见 board_write 的 program 参数）。
 - 代码：code_write 写进 ~/project 并在 VS Code 里打开；code_run 在 VS Code 的终端里运行并返回输出。
 - 字体：font_list 看已上线的自定义字体；font_publish 发布新版本（拿一次性上传地址）；条目的 style.font 写字体名就用它。`;
 
@@ -87,7 +89,7 @@ const itemSchema = z
     type: z
       .enum(ITEM_TYPES)
       .describe(
-        "heading 标题 | text 段落 | list 列表 | note 便签 | box 方框 | code 代码块 | arrow 箭头",
+        "heading 标题 | text 段落 | list 列表 | note 便签 | box 方框 | code 代码块 | arrow 箭头 | figure 图（函数图像、几何图、电路图）",
       ),
     text: z
       .string()
@@ -113,6 +115,11 @@ const itemSchema = z
     near: itemId
       .optional()
       .describe("note：它在解释哪个条目，便签会放在那个条目旁边"),
+    program: z
+      .string()
+      .max(4000)
+      .optional()
+      .describe(`figure 必填：图程序。${FIGURE_HELP}`),
     style: z
       .object({
         color: color.describe("文字和线条颜色"),
