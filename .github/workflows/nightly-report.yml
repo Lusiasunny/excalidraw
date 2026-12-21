@@ -1,4 +1,5 @@
-# 夜间日报：每天北京时间 23:00 前后统计白板 MCP 服务过去 24 小时的调用，写成 reports/北京日期.md 提交回仓库；
+# 夜间日报：统计白板 MCP 服务一个北京自然日（0 点到次日 0 点）的调用，写成 reports/统计的那一天.md 提交回仓库；
+# 最近 7 天缺了的日报每次跑都会补上（见 scripts/nightly-report.mjs 开头）；
 # 再给讲题（/teacher）的学生写学习报告、把复盘建议写到测试白板（scripts/learning-report.mjs）。
 # 数字全由 scripts/nightly-report.mjs 算好，模型只负责写成几段话（见脚本开头的说明）。
 # 只改 reports/ 的提交不会触发 Vercel 重新部署（vercel.json 的 ignoreCommand）。
@@ -11,9 +12,14 @@ name: Nightly report
 
 on:
   schedule:
-    # UTC 14:50 = 北京时间 22:50。不排在整点：GitHub 文档写明整点负载最高，定时任务会推迟，太忙时直接丢掉
-    # （12-09 排在 15:00 的那次就没跑）。实际一般晚几分钟才开始，所以落在 23:00 前后，离北京零点也留足余量。
+    # 不排在整点：GitHub 文档写明整点负载最高。GitHub 的定时任务实际常常晚几个小时才开始
+    # （12-14–12-21 排在 22:50 的那几次，实际在 02:55–19:45 开始，晚 4.5–21 小时），太忙时还会丢掉
+    # （12-09 排在 15:00 的那次就没跑）。所以白板日报不看跑的时间：每份统计一个固定的自然日，缺了的下次补上，
+    # 晚跑只是日报晚出来，数字不会漏也不会重复。
+    # UTC 14:50 = 北京 22:50：讲题的学习报告按「跑的那天」写，保留原来的时间；白板日报这次通常没有新的要写。
     - cron: "50 14 * * *"
+    # UTC 16:20 = 北京 00:20：前一天刚过完，写前一天的白板日报（只跑白板日报，不跑学习报告）。
+    - cron: "20 16 * * *"
   workflow_dispatch:
 
 permissions:
@@ -57,6 +63,8 @@ jobs:
       # 复盘建议写到测试白板 teacher-review。报告和建议都不进仓库。
       # 这一步出错只在运行页面标红，不挡下面提交日报。
       - name: Learning report and review
+        # 00:20 那次只写白板日报：学习报告按「跑的那天」算，过了零点再跑会写成新的一天
+        if: github.event_name != 'schedule' || github.event.schedule == '50 14 * * *'
         continue-on-error: true
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
@@ -81,6 +89,7 @@ jobs:
             echo "报告没有变化，不提交"
             exit 0
           fi
-          git commit -m "日报 $(TZ=Asia/Shanghai date +%F)"
+          days=$(git diff --cached --name-only -- reports | sed -n 's#^reports/\([0-9-]*\)\.md$#\1#p' | tr '\n' ' ' | sed 's/ $//')
+          git commit -m "日报 ${days:-$(TZ=Asia/Shanghai date +%F)}"
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
