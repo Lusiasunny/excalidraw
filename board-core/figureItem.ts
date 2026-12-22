@@ -8,8 +8,43 @@
  * 服务端（排版、检查）、浏览器（画成元素）、手机排版内核用同一份，所以这里不依赖任何包。
  */
 import { buildFigure } from "./figure/index.js";
+import { TEMPLATE_NAMES } from "./figure/templates.js";
 
 import type { BuiltFigure } from "./figure/index.js";
+
+const TEMPLATE_HEAD = new RegExp(
+  `^(\\s*(?:[-*•]\\s*)?)(${TEMPLATE_NAMES.join(
+    "|",
+  )})图?(?:\\s*[:：]\\s*|\\s+|$)`,
+);
+
+/**
+ * 模型漏写「模板」两个字时补上（12-22 正式站：glm-4.7-flash 把电路图写成「电路 串联 电源=U …」，
+ * 一行都认不出，连着重试 4 次一字不改）：
+ * - 「电路 串联 …」「电路图：串联 …」「杠杆 …」→「模板 电路 串联 …」；
+ * - 「串联 电源=U 电阻=R1 …」（连「电路」也没写）→「模板 电路 串联 …」。
+ * 已经写了「模板」的不动；只补第一处（一张图只有一个模板）。白板上的图都经过这里，讲题不经过。
+ */
+export const normalizeFigureProgram = (program: string): string => {
+  const lines = program.split(/\r?\n/);
+  if (lines.some((l) => /^\s*(?:[-*•]\s*)?模板(?:\s|[:：]|$)/.test(l))) {
+    return program;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (TEMPLATE_HEAD.test(lines[i])) {
+      lines[i] = lines[i].replace(TEMPLATE_HEAD, "$1模板 $2 ").trimEnd();
+      return lines.join("\n");
+    }
+    if (
+      /^\s*串联\s/.test(lines[i]) &&
+      /(电源|电池|电阻|灯)[=＝]/.test(lines[i])
+    ) {
+      lines[i] = lines[i].replace(/^\s*/, "$&模板 电路 ");
+      return lines.join("\n");
+    }
+  }
+  return program;
+};
 
 /** 同一段图程序只算一次（排版一次写入要量好几遍） */
 const cache = new Map<string, BuiltFigure>();
@@ -20,13 +55,16 @@ export const figureOf = (program: string): BuiltFigure => {
   if (hit) {
     return hit;
   }
-  const fig = buildFigure(program);
+  const fig = buildFigure(normalizeFigureProgram(program));
   if (cache.size >= CACHE_MAX) {
     cache.delete(cache.keys().next().value!);
   }
   cache.set(program, fig);
   return fig;
 };
+
+const short = (s: string, n: number) =>
+  s.length > n ? `${s.slice(0, n)}…` : s;
 
 /** 图程序的问题（空 = 能画） */
 export const figureErrors = (program: string | undefined): string[] => {
@@ -35,7 +73,17 @@ export const figureErrors = (program: string | undefined): string[] => {
   }
   const fig = figureOf(program);
   if (fig.errors.length) {
-    return fig.errors;
+    // 内核只说「图程序是空的」，其实是一行都没认出来：说清是哪几行、每行该怎么开头，模型才知道改哪
+    return fig.errors.map((e) =>
+      e === "图程序是空的" && fig.ignored.length
+        ? `一行都没认出来（${fig.ignored
+            .slice(0, 2)
+            .map((l) => `「${short(l, 40)}」`)
+            .join(
+              "",
+            )}）。每行要以关键词开头：坐标系、曲线、直线、点、线段、圆……；电路图、杠杆、斜面要写成「模板 电路 串联 电源=U 开关=S 电阻=R1」这样，开头是「模板」`
+        : e,
+    );
   }
   return fig.prims.length ? [] : ["图程序没有画出任何东西"];
 };

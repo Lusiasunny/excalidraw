@@ -5,6 +5,9 @@
 import {
   DEFAULT_MODEL,
   GATEWAY_URL,
+  NO_TOOL_NUDGE,
+  SAME_FAILED_CALL,
+  claimsBoardChange,
   modelConfig,
   modelList,
   plainText,
@@ -149,6 +152,120 @@ describe("runDialog", () => {
     expect(events[0]).toMatchObject({ type: "step", ok: false });
     expect(events.map((e) => e.type)).toEqual(["step", "text", "done"]);
     expect(model.calls[1].messages.at(-1).content).toContain("nope");
+  });
+
+  const writeCall = (id: string, items: unknown[]) => ({
+    content: null,
+    tool_calls: [
+      {
+        id,
+        type: "function",
+        function: { name: "board_write", arguments: JSON.stringify({ items }) },
+      },
+    ],
+  });
+
+  it("reminds the model once when it claims a change without calling a tool (12-22)", async () => {
+    const store = memoryStore();
+    const fig = {
+      id: "fig-x-plus5",
+      type: "figure",
+      program: "坐标系 x=-3..3 y=0..9\n直线 y=x+5 x=-3..3",
+    };
+    const model = fakeModel(
+      { content: "已在白板上新增了 y = x + 5 在 -3 到 3 的图像。" },
+      writeCall("c1", [fig]),
+      { content: "已在白板上新增了 y = x + 5 的图像。" },
+    );
+    const events: AgentEvent[] = [];
+    await runDialog({
+      boardId: "l2-nudge",
+      messages: [{ role: "user", content: "新增y=x+5 在 -3 到 3 的图像" }],
+      emit: (e) => events.push(e),
+      token: async () => "t",
+      deadline: Date.now() + 30_000,
+      store,
+      fetchImpl: model.impl,
+    });
+    expect(model.calls).toHaveLength(3);
+    expect(model.calls[1].messages.at(-1)).toEqual({
+      role: "user",
+      content: NO_TOOL_NUDGE,
+    });
+    expect(events.map((e) => e.type)).toEqual([
+      "step",
+      "board",
+      "text",
+      "done",
+    ]);
+    expect((await store.readBoard("l2-nudge")).items.map((i) => i.id)).toEqual([
+      "fig-x-plus5",
+    ]);
+  });
+
+  it("reminds only once, and not when a tool already ran or nothing is claimed", async () => {
+    const twice = fakeModel(
+      { content: "已经画好了。" },
+      { content: "已经画好了。" },
+    );
+    const events: AgentEvent[] = [];
+    await runDialog({
+      boardId: "l2-nudge2",
+      messages: [{ role: "user", content: "画个图" }],
+      emit: (e) => events.push(e),
+      token: async () => "t",
+      deadline: Date.now() + 30_000,
+      store: memoryStore(),
+      fetchImpl: twice.impl,
+    });
+    expect(twice.calls).toHaveLength(2);
+    expect(events.find((e) => e.type === "text")).toMatchObject({
+      text: "已经画好了。",
+    });
+
+    expect(claimsBoardChange("已在白板上更新了 y = x² + 5 的图像。")).toBe(
+      true,
+    );
+    expect(claimsBoardChange("箭头两端的条目还不存在，没有写入。")).toBe(false);
+    expect(claimsBoardChange("你好，我能帮你在白板上画图。")).toBe(false);
+  });
+
+  it("does not resubmit a call that already failed with the same arguments (12-22)", async () => {
+    const store = memoryStore();
+    const bad = [{ id: "circuit", type: "figure", program: "画一个电路" }];
+    const model = fakeModel(
+      writeCall("c1", bad),
+      writeCall("c2", bad),
+      writeCall("c3", bad),
+      { content: "不该走到这里" },
+    );
+    const events: AgentEvent[] = [];
+    await runDialog({
+      boardId: "l2-repeat",
+      messages: [{ role: "user", content: "画一个串联电路" }],
+      emit: (e) => events.push(e),
+      token: async () => "t",
+      deadline: Date.now() + 30_000,
+      store,
+      fetchImpl: model.impl,
+    });
+    // 第一次真的执行（失败），后两次原样重交不执行；第三次就停下告诉用户
+    expect(model.calls).toHaveLength(3);
+    expect(model.calls[2].messages.at(-1).content).toBe(SAME_FAILED_CALL);
+    expect(events.map((e) => e.type)).toEqual([
+      "step",
+      "step",
+      "step",
+      "text",
+      "done",
+    ]);
+    const text = events.find((e) => e.type === "text") as { text: string };
+    expect(text.text).toContain("没做成");
+    expect(text.text).toContain("circuit（figure）的图程序要改");
+    const runs = await store.recentRuns({});
+    expect(runs.map((r) => [r.tool, r.outcome])).toEqual([
+      ["board_write", "error"],
+    ]);
   });
 
   it("explains gateway credit errors", async () => {

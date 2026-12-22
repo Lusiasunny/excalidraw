@@ -82,9 +82,12 @@ export const systemPrompt = (boardId: string, summary: string) =>
   照这个结构写，内容换成用户问的主题。
 - 流程、步骤、调用关系画成 box + arrow；补充说明用 note，并用 near 指向它解释的条目。
 - 函数图像、几何图、电路图用 figure，不要用方框和箭头去拼。例：「画 y = x² 在 -3 到 3 的图像」→
-  [{"id":"parab-title","type":"heading","text":"y = x² 的图像","level":2},{"id":"parab","type":"figure","program":"坐标系 x=-3..3 y=-1..9\n曲线 y=x^2 x=-3..3"}]
-  图程序的写法见 board_write 的 program 参数；工具说图程序有错时照着改了再写。
-- 改已有条目就用同一个 id 再写一次；删除用 board_delete。不要动用户没提到的条目。
+  [{"id":"fig-x2-title","type":"heading","text":"y = x² 的图像","level":2},{"id":"fig-x2","type":"figure","program":"坐标系 x=-3..3 y=-1..9\n曲线 y=x^2 x=-3..3"}]
+  电路图的 program 开头一定是「模板 电路」，例如 "模板 电路 串联 电源=U 开关=S 电阻=R1 电流表=A"。
+  图程序的写法见 board_write 的 program 参数；工具说图程序有错时照着改了再写，不要原样再交一次。
+- id 规则：用户要画新的东西（「画一个……」「再画」「新增」「另外加」），一律用白板上还没有的新 id（按内容起名，如 fig-x2-plus5），不要覆盖已有条目。
+  只有用户明确说改、换、更新某个已有条目时，才用它原来的 id 再写一次。删除用 board_delete。不要动用户没提到的条目。
+- 白板上的变化只能通过调用工具完成。没有调用工具，就不能说「已画好 / 已新增 / 已更新」。
 - 用户要写代码、跑代码时用 code_write / code_run（文件在云端机器的 ~/project 里，VS Code 里能看到）。
   code_run 跑完，结果会自动变成一张卡片放在白板上 VS Code 旁边（id vscode-run），程序画的图片也会自动放上去；
   不要再用 board_write 把输出抄一遍。用户明确要便签时再写 note，near 写 vscode-run。
@@ -275,6 +278,28 @@ export interface RunDialogOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * 模型的回复像是在说「白板已经改好了」（12-22 正式站：说「新增」，模型一个工具都没调，
+ * 却回「已在白板上新增了……」，连着两次）。只用来决定要不要提醒它一次。
+ */
+export const claimsBoardChange = (text: string) =>
+  /(已|已经|好了|完成)/.test(text) &&
+  /(新增|添加|加上|加了|画|写|放|更新|改|删|替换|覆盖)/.test(text);
+
+/** 没调工具却说改好了：提醒一次，让它真的去改或者如实说 */
+export const NO_TOOL_NUDGE =
+  "（系统提示）你这一轮没有调用任何工具，白板上什么都没有变。如果用户要画、新增或修改，请现在调用 board_write（新内容用白板上还没有的新 id）；如果确实不需要改白板，就如实回答，不要说已经画好或新增了。";
+
+/** 同一个调用（工具名 + 参数）失败过，再原样交一次也不会成功 */
+const callKey = (name: string, args: Record<string, unknown>) => {
+  const { boardId: _boardId, ...rest } = args;
+  return `${name} ${JSON.stringify(rest)}`;
+};
+
+/** 原样重交被拦下时给模型的说明 */
+export const SAME_FAILED_CALL =
+  "没有执行：这次的参数和前面失败的那次一模一样，再交一次还是同样的错误。照着上面的错误说明改了再写；改不了就别再调这个工具，如实告诉用户哪里画不了。";
+
 /** "a, b" → ["a", "b"]；空的就用默认模型 */
 export const modelList = (raw: string | undefined) => {
   const names = (raw ?? "")
@@ -293,6 +318,14 @@ export const runDialog = async (opts: RunDialogOptions) => {
   const doFetch = opts.fetchImpl ?? fetch;
   const client = await connectBoard(store, opts.account);
   let steps = 0;
+  /** 这次对话里有没有工具真的执行成功（board_read 不算） */
+  let acted = false;
+  /** 没调工具却说改好了，已经提醒过一次 */
+  let nudged = false;
+  /** 失败过的调用（工具名 + 参数）；原样再交就不执行（12-22 正式站：同一段错的图程序连交 9 次） */
+  const failedCalls = new Set<string>();
+  let repeatedFailures = 0;
+  let lastError = "";
   try {
     const { tools } = await client.listTools();
     const modelTools = tools.map((t) => ({
@@ -419,10 +452,14 @@ export const runDialog = async (opts: RunDialogOptions) => {
       const message = data.choices?.[0]?.message ?? {};
       const calls = message.tool_calls ?? [];
       if (!calls.length) {
-        opts.emit({
-          type: "text",
-          text: plainText(message.content ?? "") || "好了。",
-        });
+        const reply = plainText(message.content ?? "");
+        if (!acted && !nudged && claimsBoardChange(reply)) {
+          nudged = true;
+          history.push({ role: "assistant", content: message.content ?? "" });
+          history.push({ role: "user", content: NO_TOOL_NUDGE });
+          continue;
+        }
+        opts.emit({ type: "text", text: reply || "好了。" });
         break;
       }
       if (steps >= MAX_STEPS) {
@@ -451,10 +488,17 @@ export const runDialog = async (opts: RunDialogOptions) => {
         ) {
           args.boardId = opts.boardId;
         }
-        // 参数修不好：不调工具，把原因直接告诉模型
+        const key = callKey(call.function.name, args);
+        const repeat = !("error" in parsed) && failedCalls.has(key);
+        if (repeat) {
+          repeatedFailures++;
+        }
+        // 参数修不好：不调工具，把原因直接告诉模型；和失败过的一模一样：也不调
         const result =
           "error" in parsed
             ? { content: [{ text: parsed.error }], isError: true }
+            : repeat
+            ? { content: [{ text: SAME_FAILED_CALL }], isError: true }
             : ((await client.callTool({
                 name: call.function.name,
                 arguments: args,
@@ -464,6 +508,13 @@ export const runDialog = async (opts: RunDialogOptions) => {
               });
         const text = result.content.map((c) => c.text ?? "").join("");
         const ok = !result.isError;
+        if (ok && call.function.name !== "board_read") {
+          acted = true;
+        }
+        if (!ok && !repeat && !("error" in parsed)) {
+          failedCalls.add(key);
+          lastError = text;
+        }
         opts.emit({
           type: "step",
           tool: call.function.name,
@@ -495,6 +546,18 @@ export const runDialog = async (opts: RunDialogOptions) => {
               ? `${text.slice(0, TOOL_RESULT_CHARS)}…（截断）`
               : text,
         });
+      }
+      // 提醒过还原样再交：它改不出来了，别把时间耗光，直接告诉用户卡在哪
+      if (repeatedFailures >= 2) {
+        opts.emit({
+          type: "text",
+          text: `这次没做成：模型反复交同一份有错的内容。错误是：${lastError
+            .replace(/^没有写入，请改正后重试：/, "")
+            .slice(0, 160)}。可以换个说法再试一次。${
+            acted ? "白板上已经完成的部分都保留了。" : ""
+          }`,
+        });
+        break;
       }
     }
   } finally {

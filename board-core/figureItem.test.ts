@@ -1,7 +1,13 @@
 /**
  * 白板上的「图」条目（第 6 条）：图程序检查、桌面排版、手机重排、画成元素。
  */
-import { FIGURE_MIN_W, figureErrors, figureSize } from "./figureItem.js";
+import {
+  FIGURE_MIN_W,
+  figureErrors,
+  figureOf,
+  figureSize,
+  normalizeFigureProgram,
+} from "./figureItem.js";
 import { checkLayout } from "./check.js";
 import { layoutBoard } from "./layout.js";
 import { phoneMetrics } from "./phone/check.js";
@@ -38,6 +44,43 @@ describe("figureErrors", () => {
   it("explains what to fix", () => {
     expect(figureErrors(undefined)).toEqual(["缺少 program（图程序）"]);
     expect(figureErrors("曲线 y=x^2 x=-3..3").join("")).toContain("坐标系");
+  });
+});
+
+describe("normalizeFigureProgram (12-22: the model left out 模板)", () => {
+  const fixed = "模板 电路 串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A";
+
+  it("adds 模板 in front of a template name, with or without 图 and a colon", () => {
+    for (const p of [
+      "电路 串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+      "电路图 串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+      "电路：串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+      "串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+    ]) {
+      expect(normalizeFigureProgram(p)).toBe(fixed);
+      expect(figureErrors(p)).toEqual([]);
+      expect(figureOf(p).prims.length).toBe(figureOf(fixed).prims.length);
+    }
+    expect(normalizeFigureProgram("杠杆 支点=O")).toBe("模板 杠杆 支点=O");
+  });
+
+  it("keeps the other lines and leaves correct programs alone", () => {
+    expect(
+      normalizeFigureProgram(
+        "电路 串联 电源=U 电阻=R1 电流表=A\n并联 电压表=V 在=R1",
+      ),
+    ).toBe("模板 电路 串联 电源=U 电阻=R1 电流表=A\n并联 电压表=V 在=R1");
+    expect(normalizeFigureProgram(CIRCUIT)).toBe(CIRCUIT);
+    expect(normalizeFigureProgram(PARABOLA)).toBe(PARABOLA);
+    // 「电路」只在行首、而且是一个词时才算
+    expect(normalizeFigureProgram("电路板 x")).toBe("电路板 x");
+  });
+
+  it("says which lines were not understood instead of 「图程序是空的」", () => {
+    const msg = figureErrors("画一个电路\n里面有电源").join("");
+    expect(msg).not.toContain("图程序是空的");
+    expect(msg).toContain("「画一个电路」");
+    expect(msg).toContain("模板 电路");
   });
 });
 

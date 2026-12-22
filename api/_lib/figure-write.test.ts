@@ -37,6 +37,22 @@ describe("board_write with figure items", () => {
     expect((await store.readBoard("l2-figure")).items).toEqual([]);
   });
 
+  it("stores a circuit written without 模板 in the fixed form (12-22)", async () => {
+    const { store, write } = await connect();
+    const r = await write([
+      {
+        id: "c",
+        type: "figure",
+        program: "电路 串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+      },
+    ]);
+    expect(r.isError).toBe(false);
+    const [item] = (await store.readBoard("l2-figure")).items;
+    expect(item.program).toBe(
+      "模板 电路 串联 电源=U 开关=S 电阻=R1 电阻=R2 电流表=A",
+    );
+  });
+
   it("rejects a figure without a program", async () => {
     const { write } = await connect();
     const r = await write([{ id: "f", type: "figure" }]);

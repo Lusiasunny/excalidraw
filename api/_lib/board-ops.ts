@@ -3,7 +3,10 @@
  * 存储那一步（比较版本再写）在 store.ts。
  */
 import { checkLayout } from "../../board-core/check.js";
-import { figureErrors } from "../../board-core/figureItem.js";
+import {
+  figureErrors,
+  normalizeFigureProgram,
+} from "../../board-core/figureItem.js";
 import { layoutBoard } from "../../board-core/layout.js";
 
 import { ToolError } from "./hooks.js";
@@ -123,7 +126,12 @@ export const applyWrite = (
   const items = new Map(board.items.map((i) => [i.id, stripGeometry(i)]));
   let nextSeq = board.nextSeq;
   const report: WriteReport = { added: [], updated: [] };
-  for (const it of input) {
+  for (const raw of input) {
+    // 漏写「模板」的图程序存成补好的样子（白板摘要里模型看到的就是对的写法）
+    const it =
+      raw.type === "figure" && raw.program
+        ? { ...raw, program: normalizeFigureProgram(raw.program) }
+        : raw;
     const prev = items.get(it.id);
     if (prev) {
       const merged =
